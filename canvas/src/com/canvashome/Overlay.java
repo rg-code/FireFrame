@@ -363,6 +363,11 @@ public class Overlay extends AccessibilityService {
 
     private void open(int i) {
         setFocused(false);
+        if (packages[i].length == 1 && packages[i][0].trim().equals(getPackageName())) {
+            // Canvas's own entry: the Immich video player.
+            startActivity(new Intent(this, VideoActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+            return;
+        }
         PackageManager pm = getPackageManager();
         Intent launch = null;
         for (String p : packages[i]) {

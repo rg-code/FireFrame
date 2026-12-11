@@ -34,6 +34,14 @@
             </intent-filter>
         </activity>
 
+        <!-- Immich videos, from the overlay's video icon. -->
+        <activity
+            android:name=".VideoActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:screenOrientation="landscape"
+            android:theme="@style/Canvas" />
+
         <activity
             android:name=".WakeActivity"
             android:exported="false"

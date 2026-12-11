@@ -1,18 +1,22 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- The icons over Art Mode, left to right. Each package entry may list several package names
-     separated by "|"; the first one installed is used (SmartTube ships stable and beta builds). -->
+     separated by "|"; the first one installed is used (SmartTube ships stable and beta builds).
+     "com.canvashome" is Canvas itself: its Immich video player (VideoActivity). -->
 <resources>
     <string-array name="app_labels">
         <item>Stremio</item>
         <item>SmartTube</item>
+        <item>Videos</item>
     </string-array>
     <string-array name="app_packages">
         <item>com.stremio.one</item>
         <item>org.smarttube.stable|com.teamsmart.videomanager.tv|com.liskovsoft.smarttubetv.beta|com.liskovsoft.smarttubetv</item>
+        <item>com.canvashome</item>
     </string-array>
     <!-- A one-color version of each app's icon, drawn in AppGlyph.java. -->
     <string-array name="app_icons">
         <item>stremio</item>
         <item>youtube</item>
+        <item>videos</item>
     </string-array>
 </resources>

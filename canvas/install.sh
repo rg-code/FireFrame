@@ -14,6 +14,7 @@
 #   TV_HOST=... ./install.sh immich count N          how many photos Canvas keeps (default 40, up to 500)
 #   TV_HOST=... ./install.sh immich rotate DAYS|daily  replace them all every DAYS, or four new a day (default)
 #   TV_HOST=... ./install.sh immich sync|off         fetch photos now; or forget the server and delete them
+#   TV_HOST=... ./install.sh videos                  open the Immich video player now (the third icon does too)
 #   TV_HOST=... ./install.sh upload ADDRESS          with Art Mode's "add from phone" screen open: sends the
 #                                                    paintings and photos not sent yet. ADDRESS
 #                                                    is the QR code's, like http://192.168.1.60:18080/123456
@@ -189,6 +190,8 @@ immich)
       echo "$(broadcast --es immich_url "$(q "$2")" --es immich_key "$(q "$key")" --es immich_album "$(q "${4:-}")")"
       ;;
   esac ;;
+videos)
+  connect; broadcast --ez play_videos true >/dev/null; echo "Playing your Immich videos on the TV. Right skips, Back returns to Art Mode." ;;
 mat)
   connect; echo "$(broadcast --es mat "$(q "${2:?a color like '#E8E3D9', or off}")")" ;;
 schedule)
@@ -223,5 +226,5 @@ remove)
   echo "Canvas removed, with its paintings and Immich photos. Art Mode and the pictures already in it are as they were."
   ;;
 *)
-  sed -n '2,30p' "$0"; exit 1 ;;
+  sed -n '2,27p' "$0"; exit 1 ;;
 esac

@@ -24,6 +24,7 @@ import android.util.Log;
  *       [--es schedule 18:00-20:00|off]
  *       [--es key DPAD_DOWN]               the key that moves focus onto the icons
  *       [--ez start true] [--ez sleep true] [--ez tick true]   try Art Mode on, off, or a schedule check
+ *       [--ez play_videos true]            opens the Immich video player now (as the video icon does)
  *       [--ez unadmin true]                gives up the device admin, so the app can be uninstalled
  *
  * Changing the folder or the mat removes the paintings and photos saved so far (only Canvas's own
@@ -106,6 +107,10 @@ public class ConfigReceiver extends BroadcastReceiver {
         if (intent.getBooleanExtra("start", false)) Schedule.wake(app, "asked over ADB");
         if (intent.getBooleanExtra("sleep", false)) Schedule.sleep(app, "asked over ADB");
         if (intent.getBooleanExtra("tick", false)) Schedule.tick(app);
+        if (intent.getBooleanExtra("play_videos", false)) {
+            // Allowed from the background because the overlay's accessibility service is on.
+            app.startActivity(new Intent(app, VideoActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        }
         if (intent.getBooleanExtra("unadmin", false)) {
             DevicePolicyManager dpm = (DevicePolicyManager) app.getSystemService(Context.DEVICE_POLICY_SERVICE);
             dpm.removeActiveAdmin(new ComponentName(app, Admin.class));

@@ -9,7 +9,7 @@ things to it:
 the lower right. A composite: Art Mode draws its picture on a video layer that screenshots can't
 capture, so this is the uploaded painting file under the icon overlay from a real screenshot.*
 
-- **Two small icons over Art Mode.** Stremio and SmartTube sit in the lower right corner as one-color
+- **Small icons over Art Mode.** Stremio, SmartTube and your Immich videos sit in the lower right corner as one-color
   icons, fainter than Frame's, on a faint dark pill, whenever Art Mode is showing a picture. They
   hide while one of Art Mode's menus or galleries is open, so Down works there as usual. Art Mode
   keeps the remote. Over a picture only **Down** is taken: it moves focus onto the icons. Then
@@ -125,6 +125,17 @@ if you want only the new one showing (Canvas can't remove pictures from Art Mode
 other HTTPS address works too. The API key is kept in Canvas's private settings and never printed.
 The saved photos themselves sit in shared storage (`/sdcard/Pictures/Canvas Art`), where other apps
 on the TV with storage access can read them, as they can the paintings.
+
+## Videos
+
+Art Mode's photo collection takes only pictures (its add-from-phone page accepts images, and its
+looping "immersive" videos are Hisense's own), so Canvas plays your Immich videos itself: the third
+icon over Art Mode, a circle with a play triangle, opens Canvas's video player. It streams the
+videos full screen and muted, one after another, with the place and month in the lower left.
+**Right** skips to the next one and **Back** returns to Art Mode. `./install.sh videos` opens it from
+the computer. The list (up to 300, same album
+and people filter as the photos) is fetched with each Immich sync; the videos themselves are
+streamed, not saved. A video that won't start within 20 seconds, or stops moving, is skipped.
 
 ## Evening schedule and the presence sensor
 

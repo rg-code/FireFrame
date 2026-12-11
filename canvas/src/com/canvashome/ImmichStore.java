@@ -59,6 +59,10 @@ import java.util.Set;
  * job fills a new set over a few runs). Files without the
  * prefix, and the paintings' "canvas-*" files, are never touched.
  *
+ * Each sync also lists up to VIDEO_MAX videos (same album and people filter) for {@link VideoActivity},
+ * the player behind the overlay's video icon. Only the list is kept; the videos are streamed from
+ * /api/assets/{id}/video/playback, which needs asset.view only.
+ *
  * Each photo is fetched at Immich's "fullsize" size first. That may be the original file, which
  * needs the API key's asset.download permission. If full size fails for any reason but a missing
  * photo (no permission, an old server, a file Android can't decode, too large to draw), the
@@ -72,6 +76,7 @@ final class ImmichStore {
     private static final int PAGE_SIZE = 250;
     private static final int POOL_MAX = 2000;
     private static final int RANDOM_SIZE = 1000;
+    private static final int VIDEO_MAX = 300;
     private static final int DEFAULT_MAX = 40;
     private static final int MAX_MAX = 500;
     private static final long DAY_MS = 24L * 60 * 60 * 1000;
@@ -110,6 +115,8 @@ final class ImmichStore {
     private final Context context;
     private final SharedPreferences prefs;
     private final File poolFile;
+    private final File videoFile;
+    private volatile List<Photo> videos;
     private final File work;
     private final Random random = new Random();
     // Read without the lock by status(), so ./install.sh status never waits for a sync.
@@ -121,6 +128,7 @@ final class ImmichStore {
         this.context = context;
         prefs = Config.prefs(context);
         poolFile = new File(context.getFilesDir(), "immich.json");
+        videoFile = new File(context.getFilesDir(), "immich-videos.json");
         work = new File(context.getCacheDir(), "immich");
     }
 
@@ -178,6 +186,8 @@ final class ImmichStore {
         prefs.edit().putBoolean("immich_people", on).remove("immich_pool_at").remove("immich_error").commit();
         poolFile.delete();
         pool = null;
+        videoFile.delete();
+        videos = null;
         clear();
     }
 
@@ -191,6 +201,8 @@ final class ImmichStore {
         e.remove("immich_pool_at").remove("immich_error").commit();
         poolFile.delete();
         pool = null;
+        videoFile.delete();
+        videos = null;
     }
 
     /** Forgets the server and deletes the saved photos (./install.sh immich off). */
@@ -200,7 +212,36 @@ final class ImmichStore {
                 .commit();
         poolFile.delete();
         pool = null;
+        videoFile.delete();
+        videos = null;
         clear();
+    }
+
+    /** The listed videos, shuffled, for the player; empty if none (or not set up). */
+    List<Photo> videosShuffled() {
+        List<Photo> v = new ArrayList<Photo>(loadVideos());
+        Collections.shuffle(v, random);
+        return v;
+    }
+
+    /** Fetches the lists now if there are no videos listed yet. For the player, off the main thread. */
+    synchronized void syncIfNoVideos() {
+        if (!configured() || !loadVideos().isEmpty()) return;
+        try {
+            sync();
+        } catch (Exception e) {
+            recordError(e);
+        }
+    }
+
+    String videoUrl(String id) {
+        return url() + "/api/assets/" + id + "/video/playback";
+    }
+
+    java.util.Map<String, String> videoHeaders() {
+        java.util.Map<String, String> h = new java.util.HashMap<String, String>();
+        h.put("x-api-key", apiKey());
+        return h;
     }
 
     /** Not synchronized: it only reads, and must answer while a refresh is running. */
@@ -221,7 +262,8 @@ final class ImmichStore {
         b.append(", from ")
                 .append(album().length() > 0 ? "album " + album() : "the whole library")
                 .append(peopleOnly() ? ", photos with people only," : "").append(" at ").append(url())
-                .append(" (").append(loadPool().size()).append(" listed");
+                .append(" (").append(loadPool().size()).append(" photos and ").append(loadVideos().size())
+                .append(" videos listed");
         long at = prefs.getLong("immich_pool_at", 0);
         if (at > 0) b.append(", synced ").append(ago(System.currentTimeMillis() - at));
         b.append(").");
@@ -319,6 +361,14 @@ final class ImmichStore {
         }
         savePool(fetched);
         prefs.edit().putLong("immich_pool_at", System.currentTimeMillis()).remove("immich_error").commit();
+        // Videos are a bonus for the player: a failure keeps the last list and doesn't fail the sync.
+        try {
+            List<Photo> v = fetchList(newShape, "VIDEO", VIDEO_MAX);
+            saveList(videoFile, v);
+            videos = v;
+        } catch (Exception e) {
+            Log.w(Config.TAG, "Immich video list: " + e.getMessage());
+        }
         // A photo taken out of the album (or deleted) leaves the folder too. A random pool from the
         // whole library changes on every sync, so there the saved ones just age out.
         if (album().length() > 0) {
@@ -336,31 +386,36 @@ final class ImmichStore {
     }
 
     private List<Photo> fetchPool(boolean newShape) throws IOException, JSONException {
+        return fetchList(newShape, "IMAGE", POOL_MAX);
+    }
+
+    /** Photos ("IMAGE") or videos ("VIDEO"): every one in the album, or a random sample of the library. */
+    private List<Photo> fetchList(boolean newShape, String type, int max) throws IOException, JSONException {
         Map<String, Photo> found = new LinkedHashMap<String, Photo>();
         String album = album();
         if (album.length() > 0) {
             String cursor = null;
             int page = 1;
-            while (found.size() < POOL_MAX) {
+            while (found.size() < max) {
                 JSONObject body = new JSONObject().put("size", PAGE_SIZE).put("withExif", true);
                 if (newShape) {
-                    body.put("filter", filter(album, peopleOnly()));
+                    body.put("filter", filter(album, peopleOnly(), type));
                     if (cursor != null) body.put("cursor", cursor);
                 } else {
-                    body.put("albumIds", new JSONArray().put(album)).put("type", "IMAGE").put("page", page);
+                    body.put("albumIds", new JSONArray().put(album)).put("type", type).put("page", page);
                 }
                 JSONObject assets = new JSONObject(post("/api/search/metadata", body)).getJSONObject("assets");
-                collect(assets.getJSONArray("items"), found);
+                collect(assets.getJSONArray("items"), found, type);
                 String next = ArtStore.string(assets, newShape ? "nextCursor" : "nextPage");
                 if (next == null || next.length() == 0) break;
                 cursor = next;
                 page++;
             }
         } else {
-            JSONObject body = new JSONObject().put("size", RANDOM_SIZE).put("withExif", true);
-            if (newShape) body.put("filter", filter(null, peopleOnly()));
-            else body.put("type", "IMAGE");
-            collect(new JSONArray(post("/api/search/random", body)), found);
+            JSONObject body = new JSONObject().put("size", Math.min(RANDOM_SIZE, max)).put("withExif", true);
+            if (newShape) body.put("filter", filter(null, peopleOnly(), type));
+            else body.put("type", type);
+            collect(new JSONArray(post("/api/search/random", body)), found, type);
         }
         return new ArrayList<Photo>(found.values());
     }
@@ -369,11 +424,11 @@ final class ImmichStore {
      * The v3 filter. It has no default exclusions, so trashed photos and live-photo halves are
      * filtered out here. Archived photos are used only when they are in the chosen album.
      */
-    private static JSONObject filter(String album, boolean people) throws JSONException {
+    private static JSONObject filter(String album, boolean people, String type) throws JSONException {
         JSONArray visibility = new JSONArray().put("timeline");
         if (album != null) visibility.put("archive");
         JSONObject f = new JSONObject()
-                .put("type", new JSONObject().put("eq", "IMAGE"))
+                .put("type", new JSONObject().put("eq", type))
                 .put("visibility", new JSONObject().put("in", visibility))
                 .put("trashedAt", new JSONObject().put("eq", JSONObject.NULL));
         if (album != null) f.put("albumIds", new JSONObject().put("any", new JSONArray().put(album)));
@@ -381,11 +436,11 @@ final class ImmichStore {
         return f;
     }
 
-    private static void collect(JSONArray items, Map<String, Photo> into) throws JSONException {
+    private static void collect(JSONArray items, Map<String, Photo> into, String want) throws JSONException {
         for (int i = 0; i < items.length(); i++) {
             JSONObject a = items.getJSONObject(i);
             String type = ArtStore.string(a, "type");
-            if (type != null && !"IMAGE".equals(type)) continue;
+            if (type != null && !want.equals(type)) continue;
             String id = a.getString("id");
             into.put(id, new Photo(id, caption(a)));
         }
@@ -614,6 +669,39 @@ final class ImmichStore {
         }
         pool = loaded;
         return loaded;
+    }
+
+    private List<Photo> loadVideos() {
+        List<Photo> v = videos;
+        if (v != null) return v;
+        List<Photo> loaded = new ArrayList<Photo>();
+        if (videoFile.exists()) {
+            try {
+                JSONArray a = new JSONArray(new String(ArtStore.readAll(new FileInputStream(videoFile)), "UTF-8"));
+                for (int i = 0; i < a.length(); i++) {
+                    JSONArray item = a.getJSONArray(i);
+                    loaded.add(new Photo(item.getString(0), item.optString(1, "")));
+                }
+            } catch (Exception e) {
+                Log.w(Config.TAG, "Immich video list unreadable, will sync again", e);
+                loaded.clear();
+            }
+        }
+        videos = loaded;
+        return loaded;
+    }
+
+    private static void saveList(File file, List<Photo> items) throws IOException {
+        JSONArray a = new JSONArray();
+        for (Photo p : items) a.put(new JSONArray().put(p.id).put(p.caption));
+        File tmp = new File(file.getPath() + ".tmp");
+        OutputStream out = new FileOutputStream(tmp);
+        try {
+            out.write(a.toString().getBytes("UTF-8"));
+        } finally {
+            out.close();
+        }
+        if (!tmp.renameTo(file)) throw new IOException("could not save " + file.getName());
     }
 
     private void savePool(List<Photo> photos) throws IOException {

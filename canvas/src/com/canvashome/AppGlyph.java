@@ -20,7 +20,7 @@ import android.graphics.drawable.Drawable;
 final class AppGlyph extends Drawable {
     /** The glyph for a name in app_icons, or null to show the label as text. */
     static AppGlyph forName(String name, int color) {
-        if ("stremio".equals(name) || "youtube".equals(name)) return new AppGlyph(name, color);
+        if ("stremio".equals(name) || "youtube".equals(name) || "videos".equals(name)) return new AppGlyph(name, color);
         return null;
     }
 
@@ -55,6 +55,15 @@ final class AppGlyph extends Drawable {
             play.moveTo(0.42f, 0.36f);
             play.lineTo(0.42f, 0.64f);
             play.lineTo(0.65f, 0.5f);
+            play.close();
+            canvas.drawPath(play, cut);
+        } else if ("videos".equals(name)) {
+            // Your videos: a circle with a play triangle.
+            canvas.drawCircle(0.5f, 0.5f, 0.34f, fill);
+            Path play = new Path();
+            play.moveTo(0.43f, 0.37f);
+            play.lineTo(0.43f, 0.63f);
+            play.lineTo(0.64f, 0.5f);
             play.close();
             canvas.drawPath(play, cut);
         } else {

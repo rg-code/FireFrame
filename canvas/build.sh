@@ -13,8 +13,8 @@ cd "$(dirname "$0")"
 
 MIN_SDK=28      # Android 9. The CanvasTV runs Google TV on Android 12 or later.
 TARGET_SDK=29   # 29 keeps the legacy shared-storage access the photo folder needs.
-VERSION_CODE="${VERSION_CODE:-4}"   # 2: Immich photos, 3: people only, 4: count and full rotation
-VERSION_NAME="${VERSION_NAME:-1.3}"
+VERSION_CODE="${VERSION_CODE:-5}"   # 2: Immich photos, 3: people only, 4: count and rotation, 5: videos
+VERSION_NAME="${VERSION_NAME:-1.4}"
 
 SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
 for guess in "$SDK" "$HOME/Library/Android/sdk" "$HOME/Android/Sdk" /opt/homebrew/share/android-commandlinetools; do
