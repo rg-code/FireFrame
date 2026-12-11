@@ -19,8 +19,8 @@ weather, if you set a place), and nothing else.
 `build/frame.apk` is prebuilt. You only need `adb` to install it.
 
 For a Hisense CanvasTV (Google TV), [`canvas/`](canvas/README.md) is a smaller sibling app. It puts the same two
-icons over Hisense's own Art Mode, adds the same paintings to Art Mode's photo collection, and turns Art Mode
-on in the evening when the TV's presence sensor sees someone.
+icons over Hisense's own Art Mode, adds the same paintings and your Immich photos to Art Mode's photo
+collection, and turns Art Mode on in the evening when the TV's presence sensor sees someone.
 
 ## Install
 
@@ -184,7 +184,8 @@ Fire from Settings > Applications.
 - Home redirect, Fire OS 7 delay and why: [toolicious/home-on-fire](https://github.com/toolicious/home-on-fire)
   and its [XDA thread](https://xdaforums.com/t/app-firetv-noroot-home-on-fire-use-any-launcher-as-your-fire-tv-home-home-button-boot-fire-os-8-7.4791567/page-2).
 - Gradle-free build and boot-order notes: [whyashthakker/debloat-fire-stick-claude-code](https://github.com/whyashthakker/debloat-fire-stick-claude-code) (`firehome/`).
-- Immich API shapes, checked against the v3.3.3 OpenAPI spec:
+- Immich API shapes, checked against the v3.3.3 OpenAPI spec (the search, thumbnail and server routes
+  Frame and Canvas use are unchanged in v3.4.2):
   [immich-openapi-specs.json @ v3.3.3](https://github.com/immich-app/immich/blob/v3.3.3/open-api/immich-openapi-specs.json),
   with notes from [DeRusto/goCasa#5](https://github.com/DeRusto/goCasa/issues/5). Known Immich issues
   worked around: `/search/random` skews toward low UUIDs

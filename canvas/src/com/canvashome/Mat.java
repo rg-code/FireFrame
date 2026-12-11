@@ -19,8 +19,8 @@ final class Mat {
     static final int HEIGHT = 2160;
 
     // The painting's largest share of the mat, and the label's size, in mat pixels.
-    private static final float MAX_W = 0.80f;
-    private static final float MAX_H = 0.74f;
+    static final float MAX_W = 0.80f;
+    static final float MAX_H = 0.74f;
     private static final float TITLE_PX = 40f;
     private static final float ARTIST_PX = 32f;
 

@@ -1,6 +1,6 @@
 # Canvas
 
-Frame's idea for a Hisense CanvasTV with Google TV. Canvas doesn't replace Art Mode, it adds three
+Frame's idea for a Hisense CanvasTV with Google TV. Canvas doesn't replace Art Mode, it adds four
 things to it:
 
 ![Canvas's icons over a painting it added to Art Mode](screenshot.jpg)
@@ -20,13 +20,17 @@ capture, so this is the uploaded painting file under the icon overlay from a rea
   same filter for violent and explicit works. Each is saved as a 3840 x 2160 JPEG with the painting
   whole on a plain mat and a small label (title, artist) under it, so Art Mode can't crop a tall
   painting. Canvas keeps 60 on the TV, four new ones a day, and `./install.sh upload` adds the new
-  ones to Art Mode's collection through its add-from-phone page. Your own photos are left alone.
+  ones to Art Mode's collection through its add-from-phone page. Photos you added to Art Mode
+  yourself are left alone.
+- **Your Immich photos in Art Mode's photo collection.** Point Canvas at your Immich server, and it
+  saves photos from one album or from the whole library next to the paintings, 40 at a time with
+  four new ones a day. They go into Art Mode through the same `upload`. See [Immich](#immich).
 - **Art Mode in the evening.** At 18:00 the TV turns on into Art Mode, and at 20:00 Art Mode turns
   off. In between, Hisense's own **Motion detector** (Art Mode settings) blanks the screen when the
   room is empty and brings it back when someone walks in. It never interrupts the TV while it's in
   use (another app on screen), and turns it on only once an evening, so a TV you turn off stays off.
 
-No libraries. The only servers it talks to are the four art collections.
+No libraries. The only servers it talks to are the four art collections and your Immich server, if you set one.
 
 `build/canvas.apk` is prebuilt. You only need `adb` to install it.
 
@@ -42,6 +46,7 @@ export TV_HOST=192.168.1.60
 ./install.sh            # installs; turns on the overlay service, the screen-off permission and storage
 # now open Art Mode on the TV (press the remote's power button, or open the Art Mode app), then:
 ./install.sh learn      # remembers Art Mode, lists its screens and folders that may hold its photos
+./install.sh immich http://192.168.1.20:2283 YOUR_API_KEY   # optional: your Immich photos too
 ./install.sh upload http://<TV>:<port>/<code>   # with Art Mode's add-from-phone screen open
 ./install.sh status
 ```
@@ -71,6 +76,43 @@ Paintings in Art Mode stay until you delete them there, like your own photos.
 ./install.sh art off         # delete Canvas's saved paintings (not the ones already in Art Mode)
 ./install.sh mat '#1E1D1B'   # a dark mat (the labels turn light); mat off saves the painting alone
 ```
+
+## Immich
+
+```bash
+./install.sh immich http://192.168.1.20:2283 YOUR_API_KEY              # whole library
+./install.sh immich http://192.168.1.20:2283 YOUR_API_KEY ALBUM_UUID   # or one album
+./install.sh immich sync     # fetch the list again and save more photos now
+./install.sh immich off      # forget the server, delete the saved photos (not the ones in Art Mode)
+./install.sh upload http://192.168.1.60:18080/123456   # then send them, with add-from-phone open
+```
+
+**In Immich:** Account settings > API keys > New API key. Give it **`asset.read`** and
+**`asset.view`**, and also **`asset.download`** if you want full-resolution photos: Canvas asks for
+Immich's full size first, which may be the original file and then needs that permission. Without it
+Canvas uses Immich's preview (about 1440 px), which looks soft on a 4K panel. A key you already made
+for Frame works too, but a separate one per TV lets you revoke one without the other. An album's
+UUID is the last part of its address in the Immich web app; the API key's user must own the album or
+have it shared with them.
+
+**What Canvas saves.** With an album, every photo in it is a candidate, and photos taken out of the
+album leave Canvas's folder at the next sync (every 12 hours). Without one, Canvas picks from a
+random 1000 photos of the library, refreshed every 12 hours. 40 photos stay in
+`/sdcard/Pictures/Canvas Art` as `immich-*.jpg`, four new ones a day. Each is saved at 3840 x 2160: a
+photo close to 16:9 fills the screen, and anything taller (portrait, square, 4:3, 3:2) goes on the mat
+with its place and month as the label, so Art Mode doesn't crop it. With `mat off`, every photo is
+cropped to fill the screen. Videos, trashed photos and live-photo halves are skipped. Archived photos
+are only used when they're in the chosen album.
+
+**Getting them into Art Mode.** Like the paintings, photos reach Art Mode's collection only through
+`./install.sh upload` with the add-from-phone screen open. It sends what hasn't been sent yet, paintings
+and photos together. Photos in Art Mode stay until you delete them there, even after they rotate out
+of Canvas's folder.
+
+`http://` addresses work (Canvas allows plain HTTP for a server on your network); a Tailscale or
+other HTTPS address works too. The API key is kept in Canvas's private settings and never printed.
+The saved photos themselves sit in shared storage (`/sdcard/Pictures/Canvas Art`), where other apps
+on the TV with storage access can read them, as they can the paintings.
 
 ## Evening schedule and the presence sensor
 
@@ -129,6 +171,10 @@ power button. That needs the device admin `install.sh` turns on.
 | Down does something in Art Mode you need | `./install.sh key DPAD_UP` (or another key). |
 | "Can't write there" in status | `./install.sh` again (it grants storage), or pick a folder under `/sdcard`. |
 | Paintings saved but not in Art Mode | They go in with `./install.sh upload` while the add-from-phone screen is open. See [Photo collection](#photo-collection). |
+| "Immich rejected the API key (HTTP 401)" in status | Wrong key, or it was deleted. Run `./install.sh immich URL KEY` again with a new one. |
+| "The API key needs ... (HTTP 403)" | Edit the key in Immich and add `asset.read` and `asset.view`. |
+| "Album ... has no photos this API key can see" | The album belongs to someone else and isn't shared with the key's user. |
+| Immich photos look soft | The key lacks `asset.download`, so Canvas uses the preview size. Edit the key in Immich and add it. Photos saved from then on are full size. |
 | `upload` says the page didn't answer | The screen closed, or the address changed: open it again and use the new QR address. |
 | TV doesn't come on at 18:00 | `./install.sh status` shows the next check, and whether it already turned the TV on this evening. Then `./install.sh start` with the TV off checks that turning on works on your firmware. `adb logcat -s Canvas` shows every decision. |
 | Art Mode blanks with people in the room | That's Hisense's Motion detector: change its sensitivity or delay in Art Mode's settings, or turn it off. |
@@ -136,5 +182,6 @@ power button. That needs the device admin `install.sh` turns on.
 
 ## Undo
 
-`./install.sh remove` deletes Canvas's paintings, turns off its accessibility service and device admin,
-and uninstalls it. Art Mode and your own photos stay as they were.
+`./install.sh remove` deletes Canvas's paintings and Immich photos from its folder, turns off its
+accessibility service and device admin, and uninstalls it. Art Mode and the pictures already in its
+collection stay as they were.

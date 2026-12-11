@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Canvas: Stremio and SmartTube icons over Hisense CanvasTV's Art Mode (Google TV), public-domain
-     paintings in Art Mode's photo collection, and Art Mode in the evening when someone is home.
+     paintings and your Immich photos in Art Mode's photo collection, and Art Mode in the evening when someone is home.
      Everything is set over ADB by install.sh: the accessibility service, the device admin and storage. -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.canvashome">
 
@@ -20,6 +20,7 @@
         android:banner="@drawable/banner"
         android:allowBackup="false"
         android:requestLegacyExternalStorage="true"
+        android:usesCleartextTraffic="true"
         android:theme="@style/Canvas">
 
         <activity

@@ -8,7 +8,7 @@ import android.content.ComponentName;
 import android.content.Context;
 import android.util.Log;
 
-/** Every 3 hours on a network: fills the photo collection, and rotates a few paintings each day. */
+/** Every 3 hours on a network: fills the photo folder, and rotates a few paintings and Immich photos each day. */
 public class ArtJob extends JobService {
     private static final int ID = 1;
 
@@ -27,8 +27,10 @@ public class ArtJob extends JobService {
         new Thread("canvas-art") {
             @Override
             public void run() {
-                int n = ArtStore.get(getApplicationContext()).refresh(12, 8 * 60_000);
-                Log.i(Config.TAG, "art job: " + n + " new");
+                // Together well inside the 10 minutes a job may run.
+                int photos = ImmichStore.get(getApplicationContext()).refresh(12, 3 * 60_000, false);
+                int n = ArtStore.get(getApplicationContext()).refresh(12, 5 * 60_000);
+                Log.i(Config.TAG, "art job: " + n + " paintings, " + photos + " Immich photos new");
                 jobFinished(params, false);
             }
         }.start();

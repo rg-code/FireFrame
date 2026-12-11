@@ -9,8 +9,10 @@
 #                                                    phone app: shows where it landed
 #   TV_HOST=... ./install.sh photos DIR              put the paintings in DIR (moves them from the old one)
 #   TV_HOST=... ./install.sh art on|off|sync         paintings in the photo collection (off deletes them)
+#   TV_HOST=... ./install.sh immich URL KEY [ALBUM]  your Immich photos too: the whole library, or one album
+#   TV_HOST=... ./install.sh immich sync|off         fetch photos now; or forget the server and delete them
 #   TV_HOST=... ./install.sh upload ADDRESS          with Art Mode's "add from phone" screen open: sends the
-#                                                    paintings not sent yet to its photo collection. ADDRESS
+#                                                    paintings and photos not sent yet. ADDRESS
 #                                                    is the QR code's, like http://192.168.1.60:18080/123456
 #   TV_HOST=... ./install.sh mat '#E8E3D9'|off       the mat around each painting (redoes the saved ones)
 #   TV_HOST=... ./install.sh schedule 18:00-20:00|off  Art Mode in the evening when someone is home
@@ -18,7 +20,7 @@
 #   TV_HOST=... ./install.sh start|sleep|tick        try it now: Art Mode on, off, or one schedule check
 #   TV_HOST=... ./install.sh status                  what's set, and the last log lines
 #   TV_HOST=... ./install.sh shot [file.png]         screenshot of the TV
-#   TV_HOST=... ./install.sh remove                  delete the paintings, turn everything off, uninstall
+#   TV_HOST=... ./install.sh remove                  delete the paintings and photos, turn everything off, uninstall
 #
 # On the TV first: Settings > System > About > Android TV OS build, press OK 7 times (developer
 # options); then Settings > System > Developer options > USB debugging and Wireless/Network debugging
@@ -122,7 +124,7 @@ learn)
 findphotos)
   connect
   echo "Pictures saved on the TV in the last 30 minutes:"
-  found="$(tv "find /sdcard /storage -type f \\( -iname '*.jpg' -o -iname '*.jpeg' -o -iname '*.png' -o -iname '*.webp' -o -iname '*.heic' \\) -mmin -30 2>/dev/null" | { grep -v '/canvas-' || true; } | sort -u)"
+  found="$(tv "find /sdcard /storage -type f \\( -iname '*.jpg' -o -iname '*.jpeg' -o -iname '*.png' -o -iname '*.webp' -o -iname '*.heic' \\) -mmin -30 2>/dev/null" | { grep -vE '/(canvas|immich)-' || true; } | sort -u)"
   if [ -z "$found" ]; then
     echo "  none in shared storage: Art Mode keeps its photos in its private storage, which other apps"
     echo "  can't write to. Use ./install.sh upload instead (README.md, Photo collection)."
@@ -144,8 +146,8 @@ upload)
   dir="$(broadcast | sed -n 's/.* Folder: \(.*\)\.$/\1/p' | head -1)"
   [ -n "$dir" ] || { echo "Couldn't read Canvas's folder from its status."; exit 1; }
   sent="$dir/.uploaded"
-  todo="$(tv "cd $(q "$dir") && for f in canvas-*.jpg; do [ -f \"\$f\" ] && ! grep -qx \"\$f\" .uploaded 2>/dev/null && echo \"\$f\"; done")"
-  [ -n "$todo" ] || { echo "Every saved painting is already in Art Mode's photo collection."; exit 0; }
+  todo="$(tv "cd $(q "$dir") && for f in canvas-*.jpg immich-*.jpg; do [ -f \"\$f\" ] && ! grep -qx \"\$f\" .uploaded 2>/dev/null && echo \"\$f\"; done")"
+  [ -n "$todo" ] || { echo "Every saved painting and photo is already in Art Mode's photo collection."; exit 0; }
   n="$(printf '%s\n' "$todo" | wc -l | tr -d ' ')"
   curl -sf -m 20 -F "fileCount=$n" "${base}start" >/dev/null \
     || { echo "Art Mode's upload page didn't answer at $base. Open the add-from-phone screen and use its address."; exit 1; }
@@ -161,13 +163,23 @@ upload)
     fi
     rm -f "$tmp/$f"
   done 3<<< "$todo"
-  echo "$ok of $n paintings added to Art Mode's photo collection (My Photos)."
+  echo "$ok of $n pictures added to Art Mode's photo collection (My Photos)."
   ;;
 art)
   connect
   case "${2:?on, off or sync}" in
     sync) echo "$(broadcast --ez sync true)" ;;
     *) echo "$(broadcast --es art "$(q "$2")")" ;;
+  esac ;;
+immich)
+  connect
+  case "${2:?usage: $0 immich URL KEY [ALBUM_UUID], or immich sync, or immich off}" in
+    sync) echo "$(broadcast --ez immich_sync true)" ;;
+    off) echo "$(broadcast --ez immich_off true)" ;;
+    *)
+      key="${3:?usage: $0 immich URL KEY [ALBUM_UUID]}"
+      echo "$(broadcast --es immich_url "$(q "$2")" --es immich_key "$(q "$key")" --es immich_album "$(q "${4:-}")")"
+      ;;
   esac ;;
 mat)
   connect; echo "$(broadcast --es mat "$(q "${2:?a color like '#E8E3D9', or off}")")" ;;
@@ -193,15 +205,15 @@ shot)
   connect; out="${2:-tv.png}"; adb -s "$SERIAL" exec-out screencap -p > "$out"; echo "saved $out" ;;
 remove)
   connect
-  echo "$(broadcast --es art off --ez unadmin true)" | head -1
+  echo "$(broadcast --es art off --ez immich_off true --ez unadmin true)" | head -1
   current="$(tv settings get secure enabled_accessibility_services)"
   rest="$(printf '%s' "$current" | tr ':' '\n' | grep -vF "$SERVICE" | paste -sd: - || true)"
   if [ -n "$rest" ]; then tv settings put secure enabled_accessibility_services "$rest"
   else tv settings delete secure enabled_accessibility_services >/dev/null; fi
   sleep 1
   adb -s "$SERIAL" uninstall "$PKG" || true
-  echo "Canvas removed, with its paintings. Art Mode and its own photos are as they were."
+  echo "Canvas removed, with its paintings and Immich photos. Art Mode and the pictures already in it are as they were."
   ;;
 *)
-  sed -n '2,25p' "$0"; exit 1 ;;
+  sed -n '2,27p' "$0"; exit 1 ;;
 esac

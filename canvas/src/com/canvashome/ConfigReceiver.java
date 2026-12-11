@@ -15,20 +15,24 @@ import android.util.Log;
  *       [--es art_component pkg/cls]       Art Mode's activity (./install.sh learn finds it)
  *       [--es photo_dir /sdcard/DIR]       the folder Art Mode's photo collection reads
  *       [--es art on|off] [--ez sync true] paintings in that folder; sync saves some now
+ *       [--es immich_url http://HOST:2283 --es immich_key KEY [--es immich_album UUID]]
+ *                                          your Immich photos in that folder too ('' album: whole library)
+ *       [--ez immich_sync true] [--ez immich_off true]   fetch photos now; forget the server and delete them
  *       [--es mat off|#RRGGBB]             the mat around each painting (existing ones are redone)
  *       [--es schedule 18:00-20:00|off]
  *       [--es key DPAD_DOWN]               the key that moves focus onto the icons
  *       [--ez start true] [--ez sleep true] [--ez tick true]   try Art Mode on, off, or a schedule check
  *       [--ez unadmin true]                gives up the device admin, so the app can be uninstalled
  *
- * Changing the folder or the mat removes the paintings saved so far (only Canvas's own files), and
- * art off removes them all. The result is printed by am as the broadcast's data.
+ * Changing the folder or the mat removes the paintings and photos saved so far (only Canvas's own
+ * files), and art off removes the paintings. The API key is never printed. The result is printed by am as the broadcast's data.
  */
 public class ConfigReceiver extends BroadcastReceiver {
     @Override
     public void onReceive(Context context, Intent intent) {
         final Context app = context.getApplicationContext();
         final ArtStore art = ArtStore.get(app);
+        final ImmichStore immich = ImmichStore.get(app);
         SharedPreferences.Editor e = Config.prefs(app).edit();
         String error = "";
 
@@ -41,12 +45,14 @@ public class ConfigReceiver extends BroadcastReceiver {
         String dir = intent.getStringExtra("photo_dir");
         if (dir != null && !dir.trim().equals(Config.photoDir(app).getPath())) {
             art.clear();
+            immich.clear();
             e.putString("photo_dir", dir.trim());
             redo = true;
         }
         String mat = intent.getStringExtra("mat");
         if (mat != null) {
             art.clear();
+            immich.clear();
             e.putString("mat", mat.trim());
             redo = true;
         }
@@ -65,6 +71,20 @@ public class ConfigReceiver extends BroadcastReceiver {
             }
         }
         e.commit();
+
+        boolean immichOff = intent.getBooleanExtra("immich_off", false);
+        if (immichOff) immich.forget();
+        String immichUrl = intent.getStringExtra("immich_url");
+        if (immichUrl != null && !immichUrl.trim().matches("(?i)https?://.+")) {
+            error += "The Immich address should start with http:// or https://. ";
+            immichUrl = null;
+        }
+        if (immichUrl != null || intent.hasExtra("immich_key") || intent.hasExtra("immich_album")) {
+            // Synchronized with a running refresh, so only when asked: this is the main thread.
+            immich.configure(immichUrl, intent.getStringExtra("immich_key"), intent.getStringExtra("immich_album"));
+        }
+        final boolean immichSync = !immichOff && (intent.getBooleanExtra("immich_sync", false) || redo
+                || immichUrl != null || intent.hasExtra("immich_key") || intent.hasExtra("immich_album"));
 
         String artMode = intent.getStringExtra("art");
         if (artMode != null) {
@@ -91,9 +111,13 @@ public class ConfigReceiver extends BroadcastReceiver {
             @Override
             public void run() {
                 String message = prefix;
+                // Stay well inside the 60 s a background broadcast may take; the job saves the rest.
+                if (immichSync && immich.configured()) {
+                    int saved = immich.refresh(12, sync ? 20_000 : 30_000, true);
+                    message += "Saved " + saved + " Immich photos now. ";
+                }
                 if (sync && art.enabled()) {
-                    // Stay well inside the 60 s a background broadcast may take; the job saves the rest.
-                    int saved = art.refresh(12, 40_000);
+                    int saved = art.refresh(12, immichSync ? 15_000 : 40_000);
                     message += "Saved " + saved + " paintings now. ";
                 }
                 message += Status.describe(app);
