@@ -142,7 +142,8 @@ photos)
   connect; echo "$(broadcast --es photo_dir "$(q "${2:?usage: $0 photos /sdcard/FOLDER}")")" ;;
 upload)
   # Art Mode keeps its photo collection in private storage. Its "add from phone" screen runs a web
-  # page that takes uploads (start, then one file per POST), and this posts to it like a phone does.
+  # page that takes uploads (start, then one file per POST), and this posts to it like a phone does,
+  # in batches of 50: the page takes at most 50 files per upload ("max_number_50").
   base="${2:?usage: $0 upload http://TV:PORT/CODE (the address in the QR code of the add-from-phone screen)}"
   base="${base%/}/"; [[ "$base" == http* ]] || base="http://$base"
   command -v curl >/dev/null || { echo "curl not found."; exit 1; }
@@ -150,23 +151,26 @@ upload)
   dir="$(broadcast | sed -n 's/.* Folder: \(.*\)\.$/\1/p' | head -1)"
   [ -n "$dir" ] || { echo "Couldn't read Canvas's folder from its status."; exit 1; }
   sent="$dir/.uploaded"
-  todo="$(tv "cd $(q "$dir") && for f in canvas-*.jpg immich-*.jpg; do [ -f \"\$f\" ] && ! grep -qx \"\$f\" .uploaded 2>/dev/null && echo \"\$f\"; done")"
+  todo="$(tv "cd $(q "$dir") && for f in immich-*.jpg canvas-*.jpg; do [ -f \"\$f\" ] && ! grep -qx \"\$f\" .uploaded 2>/dev/null && echo \"\$f\"; done")"
   [ -n "$todo" ] || { echo "Every saved painting and photo is already in Art Mode's photo collection."; exit 0; }
-  n="$(printf '%s\n' "$todo" | wc -l | tr -d ' ')"
-  curl -sf -m 20 -F "fileCount=$n" "${base}start" >/dev/null \
-    || { echo "Art Mode's upload page didn't answer at $base. Open the add-from-phone screen and use its address."; exit 1; }
+  mapfile -t files <<< "$todo"
+  n=${#files[@]}
   tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
   ok=0
-  # adb reads stdin, so the list comes in on fd 3.
-  while IFS= read -r f <&3; do
-    adb -s "$SERIAL" pull "$dir/$f" "$tmp/$f" >/dev/null 2>&1 </dev/null
-    if [ "$(curl -s -m 90 -F "data=@$tmp/$f;type=image/jpeg" "${base}upload")" = "success." ]; then
-      tv "echo $(q "$f") >> $(q "$sent")" </dev/null; ok=$((ok + 1)); echo "  sent $f"
-    else
-      echo "  Art Mode refused $f"
-    fi
-    rm -f "$tmp/$f"
-  done 3<<< "$todo"
+  for ((b = 0; b < n; b += 50)); do
+    batch=("${files[@]:b:50}")
+    curl -sf -m 20 -F "fileCount=${#batch[@]}" "${base}start" >/dev/null \
+      || { echo "Art Mode's upload page didn't answer at $base. Open the add-from-phone screen and use its address."; break; }
+    for f in "${batch[@]}"; do
+      adb -s "$SERIAL" pull "$dir/$f" "$tmp/$f" >/dev/null 2>&1 </dev/null
+      if [ "$(curl -s -m 90 -F "data=@$tmp/$f;type=image/jpeg" "${base}upload")" = "success." ]; then
+        tv "echo $(q "$f") >> $(q "$sent")" </dev/null; ok=$((ok + 1)); echo "  sent $f ($ok of $n)"
+      else
+        echo "  Art Mode refused $f"
+      fi
+      rm -f "$tmp/$f"
+    done
+  done
   echo "$ok of $n pictures added to Art Mode's photo collection (My Photos)."
   ;;
 art)
