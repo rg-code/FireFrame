@@ -65,7 +65,8 @@ final class AdbClient implements Closeable {
         KeyPair keys = keys(c);
         Socket s = new Socket();
         s.connect(new InetSocketAddress(host, port), 5000);
-        s.setSoTimeout(10_000);
+        // Long enough for a run of key presses; a dead connection still fails eventually.
+        s.setSoTimeout(120_000);
         AdbClient a = new AdbClient(s);
         try {
             a.send(CNXN, VERSION, MAX_DATA, "host::\0".getBytes("UTF-8"));
@@ -82,7 +83,7 @@ final class AdbClient implements Closeable {
                     a.send(AUTH, AUTH_RSAPUBLICKEY, 0, publicKey((RSAPublicKey) keys.getPublic()));
                     s.setSoTimeout(approveMs);
                     Msg reply = a.read();
-                    s.setSoTimeout(10_000);
+                    s.setSoTimeout(120_000);
                     if (reply.cmd == CNXN) return a;
                     throw new IOException("the TV didn't accept Canvas's debugging key");
                 }

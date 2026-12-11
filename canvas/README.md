@@ -115,11 +115,27 @@ with its place and month as the label, so Art Mode doesn't crop it. With `mat of
 cropped to fill the screen. Videos, trashed photos and live-photo halves are skipped. Archived photos
 are only used when they're in the chosen album.
 
-**Getting them into Art Mode.** Like the paintings, photos reach Art Mode's collection only through
-`./install.sh upload` with the add-from-phone screen open. It sends what hasn't been sent yet, paintings
-and photos together. Photos in Art Mode stay until you delete them there, even after they rotate out
-of Canvas's folder. So after each new set, run `upload` again, and delete the old set in Art Mode
-if you want only the new one showing (Canvas can't remove pictures from Art Mode).
+**Getting them into Art Mode, automatically.** With `immich rotate DAYS`, each new set goes into Art
+Mode by itself: once the set is complete, Art Mode is on screen and nobody has pressed a key for 10
+minutes, Canvas opens Art Mode's gallery, runs **Edit > Delete All** on My Photos (only uploaded
+pictures live there; Art Galleries and Immersive Atmosphere are untouched), opens **+ > Upload from
+mobile**, reads the upload address Art Mode writes to its log, and uploads the new photos and its
+current paintings. You'll see Art Mode's menus move by themselves for a few minutes. Anything you
+added to My Photos yourself is deleted too.
+
+Art Mode's menus only answer remote keys, and on Android 12 only adb can press those, so Canvas
+talks to the TV's own network-debugging port (a small built-in adb client). Set it up once with
+someone at the TV:
+
+```bash
+./install.sh adb       # the TV asks "Allow USB debugging?": tick Always allow, then Allow
+./install.sh refresh   # optional: do a refresh now (Delete All, then the current set)
+./install.sh status    # the "Art Mode refresh" line says what's waiting and how the last run went
+```
+
+Every step reads the screen first (through Canvas's accessibility service) and stops if it isn't
+what was expected, then closes whatever it left open; a failed run tries again later. Network
+debugging has to stay on. `./install.sh upload ADDRESS` still works by hand.
 
 `http://` addresses work (Canvas allows plain HTTP for a server on your network); a Tailscale or
 other HTTPS address works too. The API key is kept in Canvas's private settings and never printed.

@@ -23,13 +23,15 @@ import java.util.regex.Pattern;
  * Sends a new photo set into Art Mode with nobody at the TV: "Delete All" in My Photos, then the
  * add-from-phone screen, then Canvas uploads its photos and paintings to the address that screen
  * logs. Art Mode's menus only answer remote keys, so the keys are pressed through the TV's own
- * debugging port ({@link AdbClient}); every step reads the screen first (uiautomator) and stops if
+ * debugging port ({@link AdbClient}); every step reads the screen first (through the overlay's
+ * accessibility service) and stops if
  * it isn't what was expected, so a Hisense update that moves things around makes it give up, not
  * press OK on the wrong thing.
  *
  * Mapped on a 55S7N (Google TV 12): Art Mode's gallery (OK over a picture), Photo Collections >
  * My Photos, Down twice to the grid, Edit (top right) > Delete All > Confirm; then back in the
- * gallery, the "+" tile at the start of the row opens "Scan and upload photos", whose address
+ * gallery, the "+" tile at the start of the row (then "Upload from mobile", when it asks) opens
+ * "Scan and upload photos", whose address
  * (http://IP:PORT/CODE) Art Mode writes to the log.
  *
  * Run by {@link Overlay} when a new set is ready, Art Mode is on screen and nobody has pressed a
@@ -74,7 +76,14 @@ final class ArtModeRefresh {
         AdbClient adb = null;
         try {
             adb = AdbClient.connect(c, "127.0.0.1", 5555, 60_000);
-            result = new Session(c, adb).go();
+            Session s = new Session(c, adb);
+            try {
+                result = s.go();
+            } catch (IOException e) {
+                result = "failed: " + e.getMessage();
+                Log.w(Config.TAG, "Art Mode refresh stopped; on screen: " + s.lastScreen);
+                s.tidy();
+            }
         } catch (IOException e) {
             result = "failed: " + e.getMessage();
         } finally {
@@ -115,12 +124,11 @@ final class ArtModeRefresh {
         }
     }
 
-    private static final Pattern NODE = Pattern.compile("<node [^>]*>");
-    private static final Pattern BOUNDS = Pattern.compile("\\[(\\d+),(\\d+)\\]\\[(\\d+),(\\d+)\\]");
 
     private static final class Session {
         private final Context c;
         private final AdbClient adb;
+        String lastScreen = "";
 
         Session(Context c, AdbClient adb) {
             this.c = c;
@@ -137,7 +145,7 @@ final class ArtModeRefresh {
             openGallery();
             int before = myPhotos();
             if (before > 0) deleteAll(before);
-            String url = openUpload();
+            String url = openUpload(myPhotos());
             int sent = upload(url);
             key("BACK"); // closes "Import completed"
             ImmichStore.get(c).markDelivered();
@@ -146,22 +154,35 @@ final class ArtModeRefresh {
 
         /** Art Mode's gallery, on Photo Collections > My Photos, focus on that tab. */
         private void openGallery() throws IOException {
+            // From wherever Art Mode is: the picture (OK opens the gallery), or something left open
+            // (a menu, the photo grid, a dialog; Back closes it).
             List<Node> ui = ui();
-            if (byText(ui, "Photo Collections") == null) {
-                key("DPAD_CENTER");
-                pause(1500);
+            for (int i = 0; i < 6; i++) {
+                if (somethingOpen(ui)) {
+                    key("BACK", 1500); // a menu, the grid or a dialog: even over the gallery
+                } else if (byText(ui, "Photo Collections") != null) {
+                    break;
+                } else if (focused(ui) == null) {
+                    key("DPAD_CENTER", 1800);
+                } else {
+                    throw new Stop("Art Mode shows something unexpected");
+                }
                 ui = ui();
-                if (byText(ui, "Photo Collections") == null) throw new Stop("Art Mode's gallery didn't open");
             }
+            if (byText(ui, "Photo Collections") == null) throw new Stop("Art Mode's gallery didn't open");
             for (int i = 0; i < 8; i++) {
                 ui = ui();
                 Node pc = byText(ui, "Photo Collections");
                 Node f = focused(ui);
                 if (pc == null || f == null) throw new Stop("lost track of the gallery");
-                if (pc.selected) {
-                    if (f.bounds.bottom <= pc.bounds.bottom + 20) key("DPAD_DOWN"); // still on the top row
+                Log.i(Config.TAG, "refresh: tab focus " + f.bounds.toShortString() + ", Photo Collections "
+                        + pc.bounds.toShortString() + (pc.selected ? " selected" : ""));
+                // On the tab itself (focused), or already chosen with focus further down.
+                if (f.bounds.contains(pc.bounds)) {
+                    key("DPAD_DOWN", 1800);
                     break;
                 }
+                if (pc.selected && f.bounds.top > pc.bounds.bottom + 20) break;
                 if (f.bounds.top > pc.bounds.bottom + 20) key("DPAD_UP");
                 else key(f.bounds.centerX() < pc.bounds.centerX() ? "DPAD_RIGHT" : "DPAD_LEFT");
             }
@@ -169,11 +190,39 @@ final class ArtModeRefresh {
                 ui = ui();
                 Node mp = byPrefix(ui, "My Photos");
                 Node f = focused(ui);
-                if (mp == null || f == null) throw new Stop("no My Photos in Photo Collections");
+                if (mp == null || f == null) {
+                    // The row can take a moment to fill after switching tabs.
+                    if (i < 3) {
+                        pause(1500);
+                        continue;
+                    }
+                    throw new Stop("no My Photos in Photo Collections");
+                }
                 if (f.bounds.contains(mp.bounds)) return;
                 key("DPAD_LEFT");
             }
             throw new Stop("couldn't get to My Photos");
+        }
+
+        /** A menu, dialog or Art Mode's photo grid: things Back closes. */
+        private static boolean somethingOpen(List<Node> ui) {
+            return byPrefix(ui, "Do you want to exit") != null || byId(ui, "lv_popup_menu_list") != null
+                    || byId(ui, "tv_spinner_select_text") != null || byId(ui, "dialog_title") != null
+                    || byId(ui, "qr_image_card_view") != null || byId(ui, "phone_input_title") != null
+                    || byId(ui, "title_usb_select") != null;
+        }
+
+        /** After a failed run: close whatever it left open, so nobody finds a menu on the TV. */
+        void tidy() {
+            try {
+                for (int i = 0; i < 3; i++) {
+                    List<Node> ui = ui();
+                    if (!somethingOpen(ui)) return;
+                    key("BACK", 1500);
+                }
+            } catch (IOException ignored) {
+                // nothing more to do
+            }
         }
 
         private int myPhotos() throws IOException {
@@ -227,19 +276,35 @@ final class ArtModeRefresh {
         }
 
         /** The "+" tile, then "Scan and upload photos"; returns the address Art Mode logged. */
-        private String openUpload() throws IOException {
+        private String openUpload(int inRow) throws IOException {
             key("DPAD_DOWN");
             for (int i = 0; i < 4; i++) {
                 List<Node> ui = ui();
                 Node add = byId(ui, "add_photo");
                 Node f = focused(ui);
                 if (add != null && f != null && f.bounds.contains(add.bounds)) break;
+                // With My Photos empty the row holds only the + tile, at its start.
+                if (add == null && inRow == 0 && f != null && f.bounds.left < 120 && f.bounds.top > 800) break;
                 if (i == 3) throw new Stop("couldn't reach the + tile");
                 // The + is the row's first tile; one run of Left presses gets there.
-                adb.shell("for i in $(seq 1 " + (ImmichStore.get(c).savedFiles().length + 80) + "); do input keyevent 21; done");
+                adb.shell("for i in $(seq 1 " + (inRow + 3) + "); do input keyevent 21; done");
             }
             key("DPAD_CENTER", 2500);
             List<Node> ui = ui();
+            // On some states "+" first asks where from: Upload from mobile / Upload from USB.
+            Node mobile = byText(ui, "Upload from mobile");
+            if (mobile != null) {
+                for (int i = 0; i < 3; i++) {
+                    Node f = focused(ui);
+                    if (f != null && f.bounds.contains(mobile.bounds)) break;
+                    key("DPAD_LEFT");
+                    ui = ui();
+                }
+                Node f = focused(ui);
+                if (f == null || !f.bounds.contains(mobile.bounds)) throw new Stop("couldn't choose Upload from mobile");
+                key("DPAD_CENTER", 2500);
+                ui = ui();
+            }
             if (byText(ui, "Scan and upload photos") == null && byId(ui, "qr_image_card_view") == null) {
                 throw new Stop("the add-from-phone screen didn't open");
             }
@@ -255,36 +320,69 @@ final class ArtModeRefresh {
         }
 
         private void key(String name, long waitMs) throws IOException {
-            adb.shell("input keyevent KEYCODE_" + name);
+            String out = adb.shell("input keyevent KEYCODE_" + name).trim();
+            Log.i(Config.TAG, "refresh: " + name + (out.length() > 0 ? " -> " + out : ""));
             pause(waitMs);
         }
 
         private List<Node> ui() throws IOException {
-            String xml = adb.shell("uiautomator dump /dev/tty");
-            List<Node> out = new ArrayList<Node>();
-            Matcher m = NODE.matcher(xml);
-            while (m.find()) {
-                String s = m.group();
-                Node n = new Node();
-                n.text = attr(s, "text");
-                String id = attr(s, "resource-id");
-                n.id = id.substring(id.indexOf('/') + 1);
-                n.focused = "true".equals(attr(s, "focused"));
-                n.selected = "true".equals(attr(s, "selected"));
-                Matcher b = BOUNDS.matcher(attr(s, "bounds"));
-                if (b.find()) {
-                    n.bounds = new Rect(Integer.parseInt(b.group(1)), Integer.parseInt(b.group(2)),
-                            Integer.parseInt(b.group(3)), Integer.parseInt(b.group(4)));
+            for (int attempt = 0; ; attempt++) {
+                try {
+                    return readScreen();
+                } catch (Stop e) {
+                    // A read can come back empty while the screen is changing.
+                    if (attempt >= 3) throw e;
+                    pause(1500);
                 }
-                out.add(n);
             }
-            if (out.isEmpty()) throw new Stop("couldn't read the screen");
-            return out;
         }
 
-        private static String attr(String node, String name) {
-            Matcher m = Pattern.compile(" " + name + "=\"([^\"]*)\"").matcher(node);
-            return m.find() ? m.group(1) : "";
+        /**
+         * Art Mode's screen through Canvas's own accessibility service (the overlay), in-process.
+         * uiautomator would do the same, but each of its dumps suspends other accessibility
+         * services, which unbinds the overlay mid-step and disturbs Art Mode's gallery.
+         */
+        private List<Node> readScreen() throws IOException {
+            Overlay o = Overlay.get();
+            if (o == null) throw new Stop("the overlay service is off");
+            String art = Config.artPackage(c);
+            android.view.accessibility.AccessibilityNodeInfo root = null;
+            for (android.view.accessibility.AccessibilityWindowInfo w : o.getWindows()) {
+                android.view.accessibility.AccessibilityNodeInfo r = w.getRoot();
+                if (r != null && r.getPackageName() != null && art.equals(r.getPackageName().toString())) {
+                    if (root == null || w.isActive()) root = r;
+                }
+            }
+            if (root == null) throw new Stop("couldn't read the screen");
+            List<Node> out = new ArrayList<Node>();
+            List<android.view.accessibility.AccessibilityNodeInfo> todo = new ArrayList<android.view.accessibility.AccessibilityNodeInfo>();
+            todo.add(root);
+            while (!todo.isEmpty()) {
+                android.view.accessibility.AccessibilityNodeInfo n = todo.remove(0);
+                Node x = new Node();
+                CharSequence t = n.getText();
+                x.text = t == null ? "" : t.toString();
+                String id = n.getViewIdResourceName();
+                x.id = id == null ? "" : id.substring(id.indexOf('/') + 1);
+                x.focused = n.isFocused();
+                x.selected = n.isSelected();
+                n.getBoundsInScreen(x.bounds);
+                if (n.isVisibleToUser()) out.add(x);
+                for (int i = 0; i < n.getChildCount(); i++) {
+                    android.view.accessibility.AccessibilityNodeInfo ch = n.getChild(i);
+                    if (ch != null) todo.add(ch);
+                }
+            }
+            if (out.isEmpty()) throw new Stop("couldn't read the screen");
+            StringBuilder b = new StringBuilder();
+            for (Node x : out) {
+                if (x.text.length() > 0 || x.focused || x.selected) {
+                    b.append('[').append(x.id).append(':').append(x.text).append(x.focused ? " F" : "")
+                            .append(x.selected ? " S" : "").append(' ').append(x.bounds.toShortString()).append("] ");
+                }
+            }
+            lastScreen = b.toString();
+            return out;
         }
 
         private static Node byText(List<Node> ui, String text) {
