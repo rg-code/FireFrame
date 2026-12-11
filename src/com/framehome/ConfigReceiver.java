@@ -80,6 +80,9 @@ public class ConfigReceiver extends BroadcastReceiver {
                 }
                 // After the sync, so it counts what was just fetched.
                 message = message + store.describe();
+                if (intent.getBooleanExtra("recent_videos", false)) {
+                    message = message + "\nRecent videos:\n" + store.recentVideos() + "\n";
+                }
                 String alt = Alternator.describe(app);
                 if (alt.length() > 0) message = message + " " + alt;
                 if (art.enabled() && (route || artMode != null)) {

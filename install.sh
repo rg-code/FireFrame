@@ -174,7 +174,7 @@ status)
   echo "screensaver_default_component=$(tv settings get secure screensaver_default_component) enabled=$(tv settings get secure screensaver_enabled)"
   tv dumpsys package $PKG | grep -o "WRITE_SECURE_SETTINGS: granted=[a-z]*" | head -1
   echo "accessibility services=$(tv settings get secure enabled_accessibility_services)"
-  echo "$(broadcast)"
+  echo "$(broadcast --ez recent_videos true)"
   tv logcat -d -s Frame:V | tail -n 15
   ;;
 shot)

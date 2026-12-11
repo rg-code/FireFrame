@@ -8,14 +8,13 @@ import android.content.Context;
 import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.graphics.Matrix;
+import android.graphics.SurfaceTexture;
 import android.graphics.Typeface;
 import android.graphics.drawable.BitmapDrawable;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
-import android.media.AudioManager;
 import android.media.MediaPlayer;
 import android.net.Uri;
-import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
@@ -24,14 +23,16 @@ import android.text.format.DateFormat;
 import android.util.Log;
 import android.util.TypedValue;
 import android.view.Gravity;
+import android.view.Surface;
+import android.view.TextureView;
 import android.view.View;
 import android.view.animation.LinearInterpolator;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
-import android.widget.VideoView;
 
+import java.io.IOException;
 import java.util.Date;
 import java.util.Random;
 import java.util.concurrent.ExecutorService;
@@ -79,18 +80,25 @@ final class Slideshow {
     private final FrameLayout root;
     private final FrameLayout stage;
     private final ImageView[] layers = new ImageView[2];
-    private final FitVideoView video;
+    private final FitTextureView video;
+    private MediaPlayer player;
 
     /**
-     * A VideoView sized from the video's shape as Immich reports it, not from the player: on Fire
-     * OS the player can report the previous video's size (or the stored frame before rotation),
-     * which squeezed landscape videos into a portrait box.
+     * Where videos play: a TextureView, so Android draws each frame itself, applying the video's
+     * rotation and scaling it to this view. A SurfaceView (VideoView) hands the frames to Fire OS's
+     * hardware video layer, which drew some phone videos (Immich's re-encoded copies, with a
+     * rotation flag) sideways and stretched over the whole screen. The view is sized from the
+     * video's shape as Immich reports it until the player opens the file, then from the player's
+ * size, which is the shape its frames are drawn in.
      */
-    private static final class FitVideoView extends VideoView {
+    private static final class FitTextureView extends TextureView implements TextureView.SurfaceTextureListener {
         private int aspectW, aspectH;
+        Surface surface;
 
-        FitVideoView(Context c) {
+        FitTextureView(Context c) {
             super(c);
+            setOpaque(false);
+            setSurfaceTextureListener(this);
         }
 
         void setAspect(int w, int h) {
@@ -101,15 +109,45 @@ final class Slideshow {
 
         @Override
         protected void onMeasure(int widthSpec, int heightSpec) {
-            if (aspectW <= 0 || aspectH <= 0) {
-                super.onMeasure(widthSpec, heightSpec);
-                return;
-            }
             int w = MeasureSpec.getSize(widthSpec), h = MeasureSpec.getSize(heightSpec);
-            if ((long) w * aspectH > (long) h * aspectW) w = (int) ((long) h * aspectW / aspectH);
-            else h = (int) ((long) w * aspectH / aspectW);
+            if (aspectW > 0 && aspectH > 0) {
+                if ((long) w * aspectH > (long) h * aspectW) w = (int) ((long) h * aspectW / aspectH);
+                else h = (int) ((long) w * aspectH / aspectW);
+            }
             setMeasuredDimension(w, h);
         }
+
+        @Override
+        public void onSurfaceTextureAvailable(SurfaceTexture st, int width, int height) {
+            surface = new Surface(st);
+        }
+
+        @Override
+        public void onSurfaceTextureSizeChanged(SurfaceTexture st, int width, int height) {
+        }
+
+        @Override
+        public boolean onSurfaceTextureDestroyed(SurfaceTexture st) {
+            if (surface != null) surface.release();
+            surface = null;
+            return true;
+        }
+
+        @Override
+        public void onSurfaceTextureUpdated(SurfaceTexture st) {
+        }
+    }
+
+    private void releasePlayer() {
+        MediaPlayer p = player;
+        player = null;
+        if (p == null) return;
+        try {
+            p.reset();
+        } catch (RuntimeException ignored) {
+            // releasing anyway
+        }
+        p.release();
     }
     private final Animator[] drifts = new Animator[2];
     private final TextView caption;
@@ -155,7 +193,12 @@ final class Slideshow {
         @Override
         public void run() {
             if (!videoActive || videoDone) return;
-            int pos = video.getCurrentPosition();
+            int pos;
+            try {
+                pos = player == null ? -1 : player.getCurrentPosition();
+            } catch (RuntimeException e) {
+                pos = -1;
+            }
             stalledChecks = pos == lastPosition ? stalledChecks + 1 : 0;
             lastPosition = pos;
             if (stalledChecks >= 2) {
@@ -171,8 +214,8 @@ final class Slideshow {
     private final Runnable stopVideo = new Runnable() {
         @Override
         public void run() {
-            video.stopPlayback();
-            video.setVisibility(View.INVISIBLE);
+            releasePlayer();
+            video.setAlpha(0f);
             videoActive = false;
         }
     };
@@ -211,9 +254,8 @@ final class Slideshow {
         root.addView(stage, match());
 
         // Beneath the picture layers: a picture fading out reveals the video, and fading in covers it.
-        video = new FitVideoView(context);
-        video.setVisibility(View.INVISIBLE);
-        if (Build.VERSION.SDK_INT >= 26) video.setAudioFocusRequest(AudioManager.AUDIOFOCUS_NONE);
+        video = new FitTextureView(context);
+        video.setAlpha(0f);
         FrameLayout.LayoutParams vp = new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT,
                 FrameLayout.LayoutParams.MATCH_PARENT, Gravity.CENTER);
         stage.addView(video, vp);
@@ -302,8 +344,8 @@ final class Slideshow {
         main.removeCallbacksAndMessages(null);
         io.shutdownNow();
         pending = null;
-        video.stopPlayback();
-        video.setVisibility(View.INVISIBLE);
+        releasePlayer();
+        video.setAlpha(0f);
         videoActive = false;
         for (int i = 0; i < 2; i++) {
             if (drifts[i] != null) drifts[i].cancel();
@@ -526,19 +568,38 @@ final class Slideshow {
         videoDone = false;
         videoId = shown.videoId;
         final String id = shown.videoId;
-        video.setVisibility(View.VISIBLE);
-        video.setOnPreparedListener(new MediaPlayer.OnPreparedListener() {
+        releasePlayer();
+        video.setAspect(shown.videoWidth, shown.videoHeight);
+        // The next picture waits for the video's end; fetch it meanwhile.
+        nextDue = SystemClock.uptimeMillis() + 24L * 60 * 60 * 1000;
+        fetchNext();
+        if (video.surface == null) {
+            finishVideo();
+            reportVideoFailure(id, "no video surface yet");
+            return;
+        }
+        final MediaPlayer mp = new MediaPlayer();
+        player = mp;
+        mp.setOnPreparedListener(new MediaPlayer.OnPreparedListener() {
             @Override
-            public void onPrepared(MediaPlayer mp) {
-                if (!running || videoDone || !id.equals(videoId)) return;
+            public void onPrepared(MediaPlayer p) {
+                if (!running || videoDone || player != mp) return;
+                String note = (shown.aerial ? "aerial " + shown.caption : id) + " " + shown.date + ": immich "
+                        + shown.videoWidth + "x" + shown.videoHeight + ", player " + p.getVideoWidth() + "x" + p.getVideoHeight();
+                Log.i(PhotoStore.TAG, "video " + note);
+                store.noteVideo(note);
+                // The player's size is the shape its frames will be drawn in (rotation applied), for
+                // the file actually served (Immich may serve a re-encoded copy): it wins.
+                if (p.getVideoWidth() > 0 && p.getVideoHeight() > 0) video.setAspect(p.getVideoWidth(), p.getVideoHeight());
                 main.removeCallbacks(videoStuck);
                 lastPosition = -1;
                 stalledChecks = 0;
                 main.removeCallbacks(videoProgress);
                 main.postDelayed(videoProgress, 10_000);
-                mp.setVolume(0f, 0f);
-                mp.setLooping(false);
-                video.start();
+                p.setVolume(0f, 0f);
+                p.setLooping(false);
+                p.start();
+                video.setAlpha(1f);
                 shownAny = true;
                 message.setVisibility(View.GONE);
                 final ImageView out = layers[front];
@@ -552,29 +613,40 @@ final class Slideshow {
                 taken.setText(shown.date);
             }
         });
-        video.setOnCompletionListener(new MediaPlayer.OnCompletionListener() {
+        mp.setOnVideoSizeChangedListener(new MediaPlayer.OnVideoSizeChangedListener() {
             @Override
-            public void onCompletion(MediaPlayer mp) {
-                if (id.equals(videoId)) finishVideo();
+            public void onVideoSizeChanged(MediaPlayer p, int w, int h) {
+                // The player reports the size with rotation applied; it wins over Immich's figure.
+                if (player == mp && w > 0 && h > 0) video.setAspect(w, h);
             }
         });
-        video.setOnErrorListener(new MediaPlayer.OnErrorListener() {
+        mp.setOnCompletionListener(new MediaPlayer.OnCompletionListener() {
             @Override
-            public boolean onError(MediaPlayer mp, int what, int extra) {
-                if (id.equals(videoId)) {
+            public void onCompletion(MediaPlayer p) {
+                if (player == mp) finishVideo();
+            }
+        });
+        mp.setOnErrorListener(new MediaPlayer.OnErrorListener() {
+            @Override
+            public boolean onError(MediaPlayer p, int what, int extra) {
+                if (player == mp) {
                     finishVideo();
                     reportVideoFailure(id, "player error " + what + "/" + extra);
                 }
-                return true; // no dialog
+                return true;
             }
         });
-        video.setAspect(shown.videoWidth, shown.videoHeight);
-        if (shown.aerial) video.setVideoURI(Uri.parse(id));
-        else video.setVideoURI(Uri.parse(store.videoUrl(id)), store.videoHeaders());
+        try {
+            if (shown.aerial) mp.setDataSource(context, Uri.parse(id));
+            else mp.setDataSource(context, Uri.parse(store.videoUrl(id)), store.videoHeaders());
+            mp.setSurface(video.surface);
+            mp.prepareAsync();
+        } catch (IOException | RuntimeException e) {
+            finishVideo();
+            reportVideoFailure(id, "couldn't open: " + e.getMessage());
+            return;
+        }
         main.postDelayed(videoStuck, VIDEO_START_MS);
-        // The next picture waits for the video's end; fetch it meanwhile.
-        nextDue = SystemClock.uptimeMillis() + 24L * 60 * 60 * 1000;
-        fetchNext();
     }
 
     /** The video ended or failed: the next picture now. Stays on its last frame until that fades in. */

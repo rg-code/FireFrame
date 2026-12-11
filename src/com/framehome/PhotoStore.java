@@ -260,6 +260,19 @@ final class PhotoStore {
         }
     }
 
+    /** The last few videos played, newest first, for ./install.sh status (the log scrolls away fast). */
+    synchronized void noteVideo(String line) {
+        String old = prefs.getString("recent_videos", "");
+        String[] lines = old.length() == 0 ? new String[0] : old.split("\n");
+        StringBuilder b = new StringBuilder(new SimpleDateFormat("HH:mm", Locale.US).format(new Date()) + " " + line);
+        for (int i = 0; i < Math.min(9, lines.length); i++) b.append('\n').append(lines[i]);
+        prefs.edit().putString("recent_videos", b.toString()).apply();
+    }
+
+    String recentVideos() {
+        return prefs.getString("recent_videos", "");
+    }
+
     String videoUrl(String id) {
         return url() + "/api/assets/" + id + "/video/playback";
     }
