@@ -79,7 +79,38 @@ final class Slideshow {
     private final FrameLayout root;
     private final FrameLayout stage;
     private final ImageView[] layers = new ImageView[2];
-    private final VideoView video;
+    private final FitVideoView video;
+
+    /**
+     * A VideoView sized from the video's shape as Immich reports it, not from the player: on Fire
+     * OS the player can report the previous video's size (or the stored frame before rotation),
+     * which squeezed landscape videos into a portrait box.
+     */
+    private static final class FitVideoView extends VideoView {
+        private int aspectW, aspectH;
+
+        FitVideoView(Context c) {
+            super(c);
+        }
+
+        void setAspect(int w, int h) {
+            aspectW = w;
+            aspectH = h;
+            requestLayout();
+        }
+
+        @Override
+        protected void onMeasure(int widthSpec, int heightSpec) {
+            if (aspectW <= 0 || aspectH <= 0) {
+                super.onMeasure(widthSpec, heightSpec);
+                return;
+            }
+            int w = MeasureSpec.getSize(widthSpec), h = MeasureSpec.getSize(heightSpec);
+            if ((long) w * aspectH > (long) h * aspectW) w = (int) ((long) h * aspectW / aspectH);
+            else h = (int) ((long) w * aspectH / aspectW);
+            setMeasuredDimension(w, h);
+        }
+    }
     private final Animator[] drifts = new Animator[2];
     private final TextView caption;
     private final LinearLayout card;
@@ -180,7 +211,7 @@ final class Slideshow {
         root.addView(stage, match());
 
         // Beneath the picture layers: a picture fading out reveals the video, and fading in covers it.
-        video = new VideoView(context);
+        video = new FitVideoView(context);
         video.setVisibility(View.INVISIBLE);
         if (Build.VERSION.SDK_INT >= 26) video.setAudioFocusRequest(AudioManager.AUDIOFOCUS_NONE);
         FrameLayout.LayoutParams vp = new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT,
@@ -537,6 +568,7 @@ final class Slideshow {
                 return true; // no dialog
             }
         });
+        video.setAspect(shown.videoWidth, shown.videoHeight);
         if (shown.aerial) video.setVideoURI(Uri.parse(id));
         else video.setVideoURI(Uri.parse(store.videoUrl(id)), store.videoHeaders());
         main.postDelayed(videoStuck, VIDEO_START_MS);

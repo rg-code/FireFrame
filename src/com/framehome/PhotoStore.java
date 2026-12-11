@@ -70,11 +70,19 @@ final class PhotoStore {
         final String id;
         final String caption; // the place, or ""
         final String date;    // "Jun 20, 2022" in the TV's language, or ""
+        final int width;      // as displayed (rotation applied), from Immich; 0 if unknown
+        final int height;
 
         Photo(String id, String caption, String date) {
+            this(id, caption, date, 0, 0);
+        }
+
+        Photo(String id, String caption, String date, int width, int height) {
             this.id = id;
             this.caption = caption;
             this.date = date;
+            this.width = width;
+            this.height = height;
         }
     }
 
@@ -88,6 +96,8 @@ final class PhotoStore {
         final String videoId;  // a video to stream (an Immich id, or the URL of an aerial), or null
         final String date;     // a photo's or video's date, or ""
         final boolean aerial;  // an Aerial Views video: videoId is its URL, streamed without the API key
+        int videoWidth;        // a video's shape as displayed, from Immich (0 if unknown)
+        int videoHeight;
 
         Shown(Bitmap bitmap, String title, String artist, String caption) {
             this(bitmap, caption, true, title, artist, null, "");
@@ -111,15 +121,21 @@ final class PhotoStore {
         }
 
         static Shown aerial(String url, String name) {
-            return new Shown(null, name, false, "", "", url, "", true);
+            Shown s = new Shown(null, name, false, "", "", url, "", true);
+            s.videoWidth = 1920; // Aerial Views' videos are all 16:9
+            s.videoHeight = 1080;
+            return s;
         }
 
         static Shown photo(Bitmap bitmap, String place, String date) {
             return new Shown(bitmap, place, false, "", "", null, date);
         }
 
-        static Shown video(String id, String place, String date) {
-            return new Shown(null, place, false, "", "", id, date);
+        static Shown video(String id, String place, String date, int width, int height) {
+            Shown s = new Shown(null, place, false, "", "", id, date);
+            s.videoWidth = width;
+            s.videoHeight = height;
+            return s;
         }
 
         void recycle() {
@@ -231,7 +247,7 @@ final class PhotoStore {
             videoPos = 0;
         }
         Photo v = videoQueue.get(videoPos++);
-        return Shown.video(v.id, v.caption, v.date);
+        return Shown.video(v.id, v.caption, v.date, v.width, v.height);
     }
 
     /** A video that wouldn't play: if Immich doesn't answer either, photos come from the TV for a while. */
@@ -587,8 +603,26 @@ final class PhotoStore {
             String type = string(a, "type");
             if (type != null && !want.equals(type)) continue;
             String id = a.getString("id");
-            into.put(id, new Photo(id, place(a), date(a)));
+            int[] size = displaySize(a);
+            into.put(id, new Photo(id, place(a), date(a), size[0], size[1]));
         }
+    }
+
+    /**
+     * Width and height as displayed. Immich's own width and height already have the rotation
+     * applied; older servers only have EXIF's, which for phone videos are often the stored frame
+     * (1920 x 1080) with an orientation that turns it upright (5 to 8: swap).
+     */
+    private static int[] displaySize(JSONObject asset) {
+        int w = asset.optInt("width", 0), h = asset.optInt("height", 0);
+        if (w > 0 && h > 0) return new int[] {w, h};
+        JSONObject exif = asset.optJSONObject("exifInfo");
+        if (exif == null) return new int[] {0, 0};
+        w = exif.optInt("exifImageWidth", 0);
+        h = exif.optInt("exifImageHeight", 0);
+        String o = string(exif, "orientation");
+        boolean swap = o != null && (o.equals("5") || o.equals("6") || o.equals("7") || o.equals("8"));
+        return swap ? new int[] {h, w} : new int[] {w, h};
     }
 
     /** The city from the photo's location, or "". */
@@ -817,7 +851,7 @@ final class PhotoStore {
                 for (int i = 0; i < a.length(); i++) {
                     JSONArray p = a.getJSONArray(i);
                     if (p.length() < 3) throw new JSONException("an older list, without dates");
-                    videos.add(new Photo(p.getString(0), p.optString(1, ""), p.optString(2, "")));
+                    videos.add(new Photo(p.getString(0), p.optString(1, ""), p.optString(2, ""), p.optInt(3, 0), p.optInt(4, 0)));
                 }
             } catch (Exception e) {
                 Log.w(TAG, "video list unreadable, will sync again", e);
@@ -829,7 +863,7 @@ final class PhotoStore {
 
     private static void saveList(File file, List<Photo> items) throws IOException {
         JSONArray a = new JSONArray();
-        for (Photo p : items) a.put(new JSONArray().put(p.id).put(p.caption).put(p.date));
+        for (Photo p : items) a.put(new JSONArray().put(p.id).put(p.caption).put(p.date).put(p.width).put(p.height));
         File tmp = new File(file.getPath() + ".tmp");
         OutputStream out = new FileOutputStream(tmp);
         try {
