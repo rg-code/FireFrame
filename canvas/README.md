@@ -82,6 +82,7 @@ Paintings in Art Mode stay until you delete them there, like your own photos.
 ```bash
 ./install.sh immich http://192.168.1.20:2283 YOUR_API_KEY              # whole library
 ./install.sh immich http://192.168.1.20:2283 YOUR_API_KEY ALBUM_UUID   # or one album
+./install.sh immich people on   # only photos with people in them (no receipts or screenshots)
 ./install.sh immich sync     # fetch the list again and save more photos now
 ./install.sh immich off      # forget the server, delete the saved photos (not the ones in Art Mode)
 ./install.sh upload http://192.168.1.60:18080/123456   # then send them, with add-from-phone open
@@ -94,6 +95,12 @@ Canvas uses Immich's preview (about 1440 px), which looks soft on a 4K panel. A 
 for Frame works too, but a separate one per TV lets you revoke one without the other. An album's
 UUID is the last part of its address in the Immich web app; the API key's user must own the album or
 have it shared with them.
+
+**Photos with people.** A whole library also holds receipts, screenshots and documents. With
+`immich people on`, Canvas uses only photos in which Immich found a face (its `hasPeople` search
+filter, Immich 3.2 or newer), with or without an album; `immich people off` goes back to every
+photo. Changing it deletes the photos Canvas saved so far (not ones already sent to Art Mode) and
+fetches new ones.
 
 **What Canvas saves.** With an album, every photo in it is a candidate, and photos taken out of the
 album leave Canvas's folder at the next sync (every 12 hours). Without one, Canvas picks from a

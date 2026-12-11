@@ -17,6 +17,7 @@ import android.util.Log;
  *       [--es art on|off] [--ez sync true] paintings in that folder; sync saves some now
  *       [--es immich_url http://HOST:2283 --es immich_key KEY [--es immich_album UUID]]
  *                                          your Immich photos in that folder too ('' album: whole library)
+ *       [--es immich_people on|off]        only photos with people in them (redoes the saved ones)
  *       [--ez immich_sync true] [--ez immich_off true]   fetch photos now; forget the server and delete them
  *       [--es mat off|#RRGGBB]             the mat around each painting (existing ones are redone)
  *       [--es schedule 18:00-20:00|off]
@@ -83,7 +84,9 @@ public class ConfigReceiver extends BroadcastReceiver {
             // Synchronized with a running refresh, so only when asked: this is the main thread.
             immich.configure(immichUrl, intent.getStringExtra("immich_key"), intent.getStringExtra("immich_album"));
         }
-        final boolean immichSync = !immichOff && (intent.getBooleanExtra("immich_sync", false) || redo
+        String people = intent.getStringExtra("immich_people");
+        if (people != null) immich.setPeopleOnly(!"off".equals(people.trim()));
+        final boolean immichSync = !immichOff && (intent.getBooleanExtra("immich_sync", false) || redo || people != null
                 || immichUrl != null || intent.hasExtra("immich_key") || intent.hasExtra("immich_album"));
 
         String artMode = intent.getStringExtra("art");

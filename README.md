@@ -34,6 +34,7 @@ export TV_HOST=192.168.1.50          # or the TV's Tailscale address
 ./install.sh homeonfire              # installs Home on Fire so the Home button opens Frame
 ./install.sh config http://192.168.1.20:2283 YOUR_API_KEY            # whole library
 ./install.sh config http://192.168.1.20:2283 YOUR_API_KEY ALBUM_UUID # or one album
+./install.sh people on               # only photos with people in them (no receipts or screenshots)
 ./install.sh preview                 # look at the screensaver now
 ```
 
@@ -43,6 +44,11 @@ Frame takes over.
 
 **Immich API key:** in Immich, Account settings > API keys > New, with the permissions `asset.read` and
 `asset.view` only. An album's UUID is the last part of its URL in the Immich web app.
+
+**Photos with people:** a whole library also holds receipts, screenshots and documents. With
+`./install.sh people on`, Frame uses only photos in which Immich found a face (its `hasPeople`
+search filter, Immich 3.2 or newer), with or without an album; `people off` goes back to every photo.
+Changing it deletes the photos saved so far and syncs again.
 
 **Home on Fire:** after `./install.sh homeonfire`, on the TV pick Frame as the target, turn on the
 accessibility service, and turn on launch at boot. Double-press Home to reach Amazon's home when you

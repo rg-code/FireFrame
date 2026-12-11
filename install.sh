@@ -3,6 +3,8 @@
 #
 #   TV_HOST=192.168.1.50 ./install.sh                  install or update, set the screensaver, open it
 #   TV_HOST=... ./install.sh config URL KEY [ALBUM]    point the screensaver at Immich and sync now
+#   TV_HOST=... ./install.sh people on|off             only photos with people in them (no receipts or
+#                                                      screenshots), or every photo (default)
 #   TV_HOST=... ./install.sh sync                      fetch the photo list again and save some photos
 #   TV_HOST=... ./install.sh preview                   show the screensaver now
 #   TV_HOST=... ./install.sh fallback MODE             when Immich can't be shown: auto (default: the screensaver
@@ -114,6 +116,8 @@ import)
   tv rm -rf "$remote"
   tv am start -n "$PKG/.HomeActivity" >/dev/null
   ;;
+people)
+  connect; echo "$(broadcast --es people "$(q "${2:?on or off}")" --ez sync true)" ;;
 art)
   connect; echo "$(broadcast --es art "$(q "${2:?on or off}")" --ez route true)" ;;
 weather)
@@ -177,5 +181,5 @@ remove)
   echo "Screensaver restored to $orig and Frame removed. Uninstall Home on Fire too if you added it."
   ;;
 *)
-  sed -n '2,18p' "$0"; exit 1 ;;
+  sed -n '2,23p' "$0"; exit 1 ;;
 esac

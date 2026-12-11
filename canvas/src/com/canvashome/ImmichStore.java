@@ -48,6 +48,9 @@ import java.util.Set;
  * (POST /api/search/random). The same requests as Frame's PhotoStore, including the v3.2 request
  * shape with a fallback to the flat one on older servers.
  *
+ * With "people" on (./install.sh immich people on), only photos in which Immich found a face are
+ * used, so receipts, screenshots and documents stay out. That needs the v3.2 filter's hasPeople.
+ *
  * Photos are saved as "immich-*.jpg" in the photo folder ({@link Config#photoDir}), at 3840 x 2160
  * so Art Mode shows them as they were saved: a photo close to 16:9 fills the screen, anything else
  * (portrait, square, 4:3, 3:2) goes on the mat with its place and month as the label, like a
@@ -138,6 +141,20 @@ final class ImmichStore {
         return url().length() > 0 && apiKey().length() > 0;
     }
 
+    /** Only photos with people in them (Immich's face detection). Off by default. */
+    boolean peopleOnly() {
+        return prefs.getBoolean("immich_people", false);
+    }
+
+    /** Changing it drops the photo list and deletes the saved photos, which were chosen the other way. */
+    synchronized void setPeopleOnly(boolean on) {
+        if (on == peopleOnly()) return;
+        prefs.edit().putBoolean("immich_people", on).remove("immich_pool_at").remove("immich_error").commit();
+        poolFile.delete();
+        pool = null;
+        clear();
+    }
+
     /** Applies the non-null values; changing any of them drops the photo list. */
     synchronized void configure(String url, String key, String album) {
         if (url == null && key == null && album == null) return;
@@ -153,7 +170,7 @@ final class ImmichStore {
     /** Forgets the server and deletes the saved photos (./install.sh immich off). */
     synchronized void forget() {
         prefs.edit().remove("immich_url").remove("immich_key").remove("immich_album").remove("immich_pool_at")
-                .remove("immich_error").remove("immich_rotated").commit();
+                .remove("immich_error").remove("immich_rotated").remove("immich_people").commit();
         poolFile.delete();
         pool = null;
         clear();
@@ -163,7 +180,8 @@ final class ImmichStore {
     String status() {
         if (!configured()) return "Immich: not set up (./install.sh immich URL KEY [ALBUM]).";
         StringBuilder b = new StringBuilder("Immich: ").append(savedFiles().length).append(" photos saved, from ")
-                .append(album().length() > 0 ? "album " + album() : "the whole library").append(" at ").append(url())
+                .append(album().length() > 0 ? "album " + album() : "the whole library")
+                .append(peopleOnly() ? ", photos with people only," : "").append(" at ").append(url())
                 .append(" (").append(loadPool().size()).append(" listed");
         long at = prefs.getLong("immich_pool_at", 0);
         if (at > 0) b.append(", synced ").append(ago(System.currentTimeMillis() - at));
@@ -227,18 +245,21 @@ final class ImmichStore {
     private void sync() throws IOException, JSONException {
         int[] version = serverVersion();
         boolean newShape = version[0] > 3 || (version[0] == 3 && version[1] >= 2);
+        // The flat shape can't ask for "any person", and falling back would quietly use everything.
+        if (peopleOnly() && !newShape) throw new IOException("Photos with people needs Immich 3.2 or newer.");
         List<Photo> fetched;
         try {
             fetched = fetchPool(newShape);
         } catch (HttpError e) {
-            if (!newShape || e.code != 400) throw e;
+            if (!newShape || e.code != 400 || peopleOnly()) throw e;
             Log.w(Config.TAG, "Immich v3 search shape rejected, retrying with the flat one: " + e.getMessage());
             fetched = fetchPool(false);
         }
         if (fetched.isEmpty()) {
-            throw new IOException(album().length() > 0
+            throw new IOException((album().length() > 0
                     ? "Album " + album() + " has no photos this API key can see."
-                    : "Immich returned no photos for this API key.");
+                    : "Immich returned no photos for this API key.")
+                    + (peopleOnly() ? " (Only photos with people: ./install.sh immich people off to use all.)" : ""));
         }
         savePool(fetched);
         prefs.edit().putLong("immich_pool_at", System.currentTimeMillis()).remove("immich_error").commit();
@@ -267,7 +288,7 @@ final class ImmichStore {
             while (found.size() < POOL_MAX) {
                 JSONObject body = new JSONObject().put("size", PAGE_SIZE).put("withExif", true);
                 if (newShape) {
-                    body.put("filter", filter(album));
+                    body.put("filter", filter(album, peopleOnly()));
                     if (cursor != null) body.put("cursor", cursor);
                 } else {
                     body.put("albumIds", new JSONArray().put(album)).put("type", "IMAGE").put("page", page);
@@ -281,7 +302,7 @@ final class ImmichStore {
             }
         } else {
             JSONObject body = new JSONObject().put("size", RANDOM_SIZE).put("withExif", true);
-            if (newShape) body.put("filter", filter(null));
+            if (newShape) body.put("filter", filter(null, peopleOnly()));
             else body.put("type", "IMAGE");
             collect(new JSONArray(post("/api/search/random", body)), found);
         }
@@ -292,7 +313,7 @@ final class ImmichStore {
      * The v3 filter. It has no default exclusions, so trashed photos and live-photo halves are
      * filtered out here. Archived photos are used only when they are in the chosen album.
      */
-    private static JSONObject filter(String album) throws JSONException {
+    private static JSONObject filter(String album, boolean people) throws JSONException {
         JSONArray visibility = new JSONArray().put("timeline");
         if (album != null) visibility.put("archive");
         JSONObject f = new JSONObject()
@@ -300,6 +321,7 @@ final class ImmichStore {
                 .put("visibility", new JSONObject().put("in", visibility))
                 .put("trashedAt", new JSONObject().put("eq", JSONObject.NULL));
         if (album != null) f.put("albumIds", new JSONObject().put("any", new JSONArray().put(album)));
+        if (people) f.put("hasPeople", new JSONObject().put("eq", true));
         return f;
     }
 

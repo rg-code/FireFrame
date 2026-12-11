@@ -42,6 +42,9 @@ import java.util.Random;
  * (GET /api/assets/{id}/thumbnail?size=preview, about 1440 px) as they are shown, and the newest
  * CACHE_MAX stay on the TV, so the screensaver keeps working while the server is offline.
  *
+ * With "people" on (./install.sh people on), only photos in which Immich found a face are used, so
+ * receipts, screenshots and documents stay out. That needs the v3.2 filter's hasPeople.
+ *
  * Immich v3.2 added a new search request shape (filter / cursor) and deprecated the flat one
  * (albumIds / page). We use the new shape on >= 3.2 and fall back to the flat one on older
  * servers, or if a v3 server rejects the new shape with HTTP 400.
@@ -153,6 +156,24 @@ final class PhotoStore {
 
     boolean configured() {
         return url().length() > 0 && apiKey().length() > 0;
+    }
+
+    /** Only photos with people in them (Immich's face detection). Off by default. */
+    boolean peopleOnly() {
+        return prefs.getBoolean("people", false);
+    }
+
+    /** Changing it drops the photo list and the saved photos, which were chosen the other way. */
+    synchronized void setPeopleOnly(boolean on) {
+        if (on == peopleOnly()) return;
+        prefs.edit().putBoolean("people", on).remove("pool_at").remove("error").commit();
+        poolFile.delete();
+        File[] files = photoDir.listFiles();
+        if (files != null) for (File f : files) f.delete();
+        pool = null;
+        captions = null;
+        queue.clear();
+        offlineSince = -1;
     }
 
     /** "saved": keep showing saved photos while Immich is offline. "fallback": switch to the fallback. */
@@ -271,7 +292,7 @@ final class PhotoStore {
     synchronized String describe() {
         if (!configured()) return "";
         return "Immich " + url() + ", " + (album().length() > 0 ? "album " + album() : "whole library")
-                + ", a new photo every " + intervalSeconds() + " s.";
+                + (peopleOnly() ? ", photos with people only" : "") + ", a new photo every " + intervalSeconds() + " s.";
     }
 
     /** One or two sentences for the home screen's menu. */
@@ -319,18 +340,21 @@ final class PhotoStore {
     synchronized int sync() throws IOException, JSONException {
         int[] version = serverVersion();
         boolean newShape = version[0] > 3 || (version[0] == 3 && version[1] >= 2);
+        // The flat shape can't ask for "any person", and falling back would quietly show everything.
+        if (peopleOnly() && !newShape) throw new IOException("Photos with people needs Immich 3.2 or newer.");
         List<Photo> fetched;
         try {
             fetched = fetchPool(newShape);
         } catch (HttpError e) {
-            if (!newShape || e.code != 400) throw e;
+            if (!newShape || e.code != 400 || peopleOnly()) throw e;
             Log.w(TAG, "v3 search shape rejected, retrying with the flat one: " + e.getMessage());
             fetched = fetchPool(false);
         }
         if (fetched.isEmpty()) {
-            throw new IOException(album().length() > 0
+            throw new IOException((album().length() > 0
                     ? "Album " + album() + " has no photos this API key can see."
-                    : "Immich returned no photos for this API key.");
+                    : "Immich returned no photos for this API key.")
+                    + (peopleOnly() ? " (Only photos with people: ./install.sh people off to use all.)" : ""));
         }
         savePool(fetched);
         prefs.edit().putLong("pool_at", System.currentTimeMillis()).remove("error").remove("dream_failed").commit();
@@ -375,7 +399,7 @@ final class PhotoStore {
             while (found.size() < POOL_MAX) {
                 JSONObject body = new JSONObject().put("size", PAGE_SIZE).put("withExif", true);
                 if (newShape) {
-                    body.put("filter", filter(album));
+                    body.put("filter", filter(album, peopleOnly()));
                     if (cursor != null) body.put("cursor", cursor);
                 } else {
                     body.put("albumIds", new JSONArray().put(album)).put("type", "IMAGE").put("page", page);
@@ -389,7 +413,7 @@ final class PhotoStore {
             }
         } else {
             JSONObject body = new JSONObject().put("size", RANDOM_SIZE).put("withExif", true);
-            if (newShape) body.put("filter", filter(null));
+            if (newShape) body.put("filter", filter(null, peopleOnly()));
             else body.put("type", "IMAGE");
             collect(new JSONArray(post("/api/search/random", body)), found);
         }
@@ -401,7 +425,7 @@ final class PhotoStore {
      * and live-photo halves have to be filtered out here. Archived photos are shown only when they
      * are in the chosen album, since archiving usually means "keep it off the timeline".
      */
-    private static JSONObject filter(String album) throws JSONException {
+    private static JSONObject filter(String album, boolean people) throws JSONException {
         JSONArray visibility = new JSONArray().put("timeline");
         if (album != null) visibility.put("archive");
         JSONObject f = new JSONObject()
@@ -409,6 +433,7 @@ final class PhotoStore {
                 .put("visibility", new JSONObject().put("in", visibility))
                 .put("trashedAt", new JSONObject().put("eq", JSONObject.NULL));
         if (album != null) f.put("albumIds", new JSONObject().put("any", new JSONArray().put(album)));
+        if (people) f.put("hasPeople", new JSONObject().put("eq", true));
         return f;
     }
 

@@ -13,8 +13,8 @@ cd "$(dirname "$0")"
 
 MIN_SDK=25      # Fire OS 6 (Android 7.1). Fire OS 7 is 28, Fire OS 8 is 30.
 TARGET_SDK=28
-VERSION_CODE="${VERSION_CODE:-1}"
-VERSION_NAME="${VERSION_NAME:-1.0}"
+VERSION_CODE="${VERSION_CODE:-2}"   # 2: photos with people only
+VERSION_NAME="${VERSION_NAME:-1.1}"
 
 SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
 for guess in "$SDK" "$HOME/Library/Android/sdk" "$HOME/Android/Sdk" /opt/homebrew/share/android-commandlinetools; do

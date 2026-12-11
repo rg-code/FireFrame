@@ -10,6 +10,7 @@
 #   TV_HOST=... ./install.sh photos DIR              put the paintings in DIR (moves them from the old one)
 #   TV_HOST=... ./install.sh art on|off|sync         paintings in the photo collection (off deletes them)
 #   TV_HOST=... ./install.sh immich URL KEY [ALBUM]  your Immich photos too: the whole library, or one album
+#   TV_HOST=... ./install.sh immich people on|off    only photos with people in them (no receipts), or all
 #   TV_HOST=... ./install.sh immich sync|off         fetch photos now; or forget the server and delete them
 #   TV_HOST=... ./install.sh upload ADDRESS          with Art Mode's "add from phone" screen open: sends the
 #                                                    paintings and photos not sent yet. ADDRESS
@@ -176,6 +177,7 @@ immich)
   case "${2:?usage: $0 immich URL KEY [ALBUM_UUID], or immich sync, or immich off}" in
     sync) echo "$(broadcast --ez immich_sync true)" ;;
     off) echo "$(broadcast --ez immich_off true)" ;;
+    people) echo "$(broadcast --es immich_people "$(q "${3:?on or off}")")" ;;
     *)
       key="${3:?usage: $0 immich URL KEY [ALBUM_UUID]}"
       echo "$(broadcast --es immich_url "$(q "$2")" --es immich_key "$(q "$key")" --es immich_album "$(q "${4:-}")")"
@@ -215,5 +217,5 @@ remove)
   echo "Canvas removed, with its paintings and Immich photos. Art Mode and the pictures already in it are as they were."
   ;;
 *)
-  sed -n '2,27p' "$0"; exit 1 ;;
+  sed -n '2,28p' "$0"; exit 1 ;;
 esac

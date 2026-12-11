@@ -12,12 +12,12 @@ import java.io.IOException;
  * Settings over ADB, so nothing has to be typed with the remote. Shell-only (DUMP permission).
  *
  *   am broadcast -n com.framehome/.ConfigReceiver --es url http://192.168.1.20:2283 --es key KEY
- *       [--es album ALBUM_UUID] [--ei interval 20] [--ez sync true] [--ez clear true]
+ *       [--es album ALBUM_UUID] [--es people on|off] [--ei interval 20] [--ez sync true] [--ez clear true]
  *       [--es fallback auto|aerial|amazon|sleep|none|<component>] [--es offline saved|fallback]
  *       [--es previous <component>] [--ez route true] [--es import /sdcard/DIR]
  *       [--es art on|off] [--es weather_lat 37.5 --es weather_lon -122.0] [--es weather_unit fahrenheit|celsius]
  *
- * An empty album ("--es album ''") means the whole library. With sync, the photo list is fetched
+ * An empty album ("--es album ''") means the whole library. People on uses only photos with faces. With sync, the photo list is fetched
  * now and some photos are saved on the TV. With route (implied by sync), the system screensaver is
  * pointed at Frame or the fallback. With import, the JPEG and PNG files in DIR become the home
  * screen's backgrounds while no Immich photos are saved (needs READ_EXTERNAL_STORAGE, granted by
@@ -31,6 +31,8 @@ public class ConfigReceiver extends BroadcastReceiver {
         if (intent.getBooleanExtra("clear", false)) store.clear();
         store.configure(intent.getStringExtra("url"), intent.getStringExtra("key"),
                 intent.getStringExtra("album"), intent.getIntExtra("interval", 0));
+        String people = intent.getStringExtra("people");
+        if (people != null) store.setPeopleOnly(!"off".equals(people.trim()));
         store.configureFallback(intent.getStringExtra("fallback"), intent.getStringExtra("offline"),
                 intent.getStringExtra("previous"));
         final String importDir = intent.getStringExtra("import");
