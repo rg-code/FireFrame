@@ -77,7 +77,8 @@ install)
   # Lets Frame switch between its screensaver and the fallback by itself.
   grant="$(tv pm grant $PKG android.permission.WRITE_SECURE_SETTINGS 2>&1 || true)"
   [ -n "$grant" ] && echo "Permission grant said: $grant"
-  echo "$(broadcast --es previous "$(q "$previous")" ${FALLBACK:+--es fallback "$(q "$FALLBACK")"} --ez route true)"
+  # fresh: installing over a running screensaver kills it, which mustn't count as a crash.
+  echo "$(broadcast --es previous "$(q "$previous")" ${FALLBACK:+--es fallback "$(q "$FALLBACK")"} --ez fresh true --ez route true)"
   now="$(tv settings get secure screensaver_components)"
   if [ "$now" != "$DREAM" ] && [ "$now" = "$current" ] && ! tv dumpsys package $PKG | grep -q "WRITE_SECURE_SETTINGS: granted=true"; then
     echo "Fire OS didn't grant the permission, so Frame can't switch by itself. Setting Frame directly:"

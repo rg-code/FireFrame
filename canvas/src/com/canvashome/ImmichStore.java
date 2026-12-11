@@ -256,6 +256,7 @@ final class ImmichStore {
             // doesn't change what Art Mode shows.
             if (now - prefs.getLong("immich_batch_at", 0) > days * DAY_MS) {
                 clear();
+                forgetUploads();
                 saved = 0;
                 prefs.edit().putLong("immich_batch_at", now).apply();
                 Log.i(Config.TAG, "Immich: starting a new set of " + max);
@@ -552,6 +553,29 @@ final class ImmichStore {
         File[] files = savedFiles();
         for (File f : files) delete(f);
         return files.length;
+    }
+
+    /**
+     * Drops the photos from the folder's ".uploaded" record (written by ./install.sh upload), so a
+     * photo that comes back in a new set is sent to Art Mode again. The paintings' lines stay.
+     */
+    private void forgetUploads() {
+        File record = new File(dir(), ".uploaded");
+        if (!record.exists()) return;
+        try {
+            StringBuilder keep = new StringBuilder();
+            for (String line : new String(ArtStore.readAll(new FileInputStream(record)), "UTF-8").split("\n")) {
+                if (line.length() > 0 && !line.startsWith(PREFIX)) keep.append(line).append('\n');
+            }
+            OutputStream out = new FileOutputStream(record);
+            try {
+                out.write(keep.toString().getBytes("UTF-8"));
+            } finally {
+                out.close();
+            }
+        } catch (IOException e) {
+            Log.w(Config.TAG, "couldn't update .uploaded: " + e.getMessage());
+        }
     }
 
     private void trim() {

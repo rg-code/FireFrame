@@ -39,7 +39,8 @@ import java.util.concurrent.Executors;
 /**
  * Full-screen photos from {@link PhotoStore}, alternating with paintings from {@link ArtStore} when
  * both are available. Each one crossfades in. Photos drift slowly (landscape ones fill the screen,
- * portrait ones sit centred on black) with the place and month in the lower left; paintings are
+ * portrait ones sit centred on black) with the place in the lower left and the date they were taken
+ * in small type under the clock; paintings are
  * shown still, covering at least three quarters of the screen (whole when that's enough, else
  * enlarged and trimmed: see {@link ArtStore#displayScale}), with their title, artist and one
  * sentence about them. Photos, paintings and (with videos on) Immich videos take strict turns while
@@ -86,6 +87,7 @@ final class Slideshow {
     private final TextView cardCaption;
     private final TextView clock;
     private final TextView weather;
+    private final TextView taken;  // a photo's or video's date, small, under the weather
     private final TextView message;
 
     private final Host host;
@@ -107,6 +109,27 @@ final class Slideshow {
             final String id = videoId;
             finishVideo();
             reportVideoFailure(id, "didn't start within " + VIDEO_START_MS / 1000 + " s");
+        }
+    };
+
+    // Playing but not moving (a stalled stream without an error): skip it rather than leave a
+    // frozen frame on screen.
+    private int lastPosition = -1;
+    private int stalledChecks;
+    private final Runnable videoProgress = new Runnable() {
+        @Override
+        public void run() {
+            if (!videoActive || videoDone) return;
+            int pos = video.getCurrentPosition();
+            stalledChecks = pos == lastPosition ? stalledChecks + 1 : 0;
+            lastPosition = pos;
+            if (stalledChecks >= 2) {
+                final String id = videoId;
+                finishVideo();
+                reportVideoFailure(id, "stalled at " + pos / 1000 + " s");
+                return;
+            }
+            main.postDelayed(this, 10_000);
         }
     };
 
@@ -202,6 +225,9 @@ final class Slideshow {
         weather = text(15, Typeface.create("sans-serif-light", Typeface.NORMAL), 0.8f);
         weather.setGravity(Gravity.CENTER_VERTICAL);
         time.addView(weather);
+        taken = text(12, Typeface.create("sans-serif-light", Typeface.NORMAL), 0.6f);
+        taken.setPadding(0, dp(4), 0, 0);
+        time.addView(taken);
         root.addView(time, corner(Gravity.BOTTOM | Gravity.END));
 
         message = text(18, Typeface.create("sans-serif", Typeface.NORMAL), 0.75f);
@@ -334,6 +360,7 @@ final class Slideshow {
         message.setTranslationX(dp(random.nextInt(40)));
         message.setTranslationY(dp(random.nextInt(60) - 30));
         caption.setText("");
+        taken.setText("");
         card.setVisibility(View.GONE);
         nextDue = SystemClock.uptimeMillis() + RETRY_MS;
         main.postDelayed(fetch, RETRY_MS);
@@ -413,6 +440,7 @@ final class Slideshow {
             }
         }).start();
 
+        taken.setText(shown.art ? "" : shown.date);
         if (shown.art) {
             caption.setText("");
             cardTitle.setText(shown.title);
@@ -452,6 +480,10 @@ final class Slideshow {
             public void onPrepared(MediaPlayer mp) {
                 if (!running || videoDone || !id.equals(videoId)) return;
                 main.removeCallbacks(videoStuck);
+                lastPosition = -1;
+                stalledChecks = 0;
+                main.removeCallbacks(videoProgress);
+                main.postDelayed(videoProgress, 10_000);
                 mp.setVolume(0f, 0f);
                 mp.setLooping(false);
                 video.start();
@@ -465,6 +497,7 @@ final class Slideshow {
                 caption.setText(shown.caption);
                 caption.setAlpha(0f);
                 caption.animate().alpha(0.8f).setDuration(FADE_MS).start();
+                taken.setText(shown.date);
             }
         });
         video.setOnCompletionListener(new MediaPlayer.OnCompletionListener() {
@@ -495,6 +528,7 @@ final class Slideshow {
         if (!videoActive || videoDone) return;
         videoDone = true;
         main.removeCallbacks(videoStuck);
+        main.removeCallbacks(videoProgress);
         nextDue = SystemClock.uptimeMillis();
         if (pending != null) {
             main.removeCallbacks(pending);

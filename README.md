@@ -9,7 +9,8 @@ weather, if you set a place), and nothing else.
 - **Home:** Up/Down to choose, OK to open. Menu (≡) shows Fire TV settings, a screensaver preview, and
   the screensaver's sync status. Back does nothing, so you can't fall out to Amazon's home by accident.
 - **Screensaver:** a real Android screensaver (DreamService), started by Fire OS's own timer. Photos
-  crossfade and drift slowly, with the place and month in the lower left. Paintings take turns with
+  crossfade and drift slowly, with the place in the lower left and the date taken in small type
+  under the clock. Paintings take turns with
   them (photo, painting, photo...), shown still with their title, artist and one sentence about
   them, and always covering at least three quarters of the screen: whole when that's enough, else
   enlarged with the top and bottom of a tall painting (or the sides of a very wide one) trimmed. The time and the

@@ -68,15 +68,17 @@ final class PhotoStore {
 
     static final class Photo {
         final String id;
-        final String caption;
+        final String caption; // the place, or ""
+        final String date;    // "Jun 20, 2022" in the TV's language, or ""
 
-        Photo(String id, String caption) {
+        Photo(String id, String caption, String date) {
             this.id = id;
             this.caption = caption;
+            this.date = date;
         }
     }
 
-    /** A photo (caption: place and month) or an artwork from {@link ArtStore} (title, artist, one sentence). */
+    /** A photo or video (caption: the place; date: when it was taken) or an artwork from {@link ArtStore} (title, artist, one sentence). */
     static final class Shown {
         final Bitmap bitmap;   // null for a video
         final String caption;
@@ -84,26 +86,29 @@ final class PhotoStore {
         final String title;
         final String artist;
         final String videoId;  // an Immich video to stream, or null
-
-        Shown(Bitmap bitmap, String caption) {
-            this(bitmap, caption, false, "", "", null);
-        }
+        final String date;     // a photo's or video's date, or ""
 
         Shown(Bitmap bitmap, String title, String artist, String caption) {
-            this(bitmap, caption, true, title, artist, null);
+            this(bitmap, caption, true, title, artist, null, "");
         }
 
-        private Shown(Bitmap bitmap, String caption, boolean art, String title, String artist, String videoId) {
+        private Shown(Bitmap bitmap, String caption, boolean art, String title, String artist, String videoId,
+                String date) {
             this.bitmap = bitmap;
             this.caption = caption;
             this.art = art;
             this.title = title;
             this.artist = artist;
             this.videoId = videoId;
+            this.date = date == null ? "" : date;
         }
 
-        static Shown video(String id, String caption) {
-            return new Shown(null, caption, false, "", "", id);
+        static Shown photo(Bitmap bitmap, String place, String date) {
+            return new Shown(bitmap, place, false, "", "", null, date);
+        }
+
+        static Shown video(String id, String place, String date) {
+            return new Shown(null, place, false, "", "", id, date);
         }
 
         void recycle() {
@@ -138,7 +143,7 @@ final class PhotoStore {
     private int videoPos;
 
     private List<Photo> pool;
-    private Map<String, String> captions;
+    private Map<String, Photo> captions;
     private final List<Photo> queue = new ArrayList<Photo>();
     private int queuePos;
     private long offlineSince = -1;
@@ -215,7 +220,7 @@ final class PhotoStore {
             videoPos = 0;
         }
         Photo v = videoQueue.get(videoPos++);
-        return Shown.video(v.id, v.caption);
+        return Shown.video(v.id, v.caption, v.date);
     }
 
     /** A video that wouldn't play: if Immich doesn't answer either, photos come from the TV for a while. */
@@ -323,6 +328,20 @@ final class PhotoStore {
 
     void dreamFailed(String why) {
         prefs.edit().putLong("dream_failed", System.currentTimeMillis()).putString("dream_failed_why", why).commit();
+    }
+
+    /**
+     * Ends the hour's hold after a failure, both kinds: a give-up, and a start with no recorded stop
+     * (taken for a crash). After a good sync, and after ./install.sh installs a new version: updating
+     * the app while its screensaver runs kills it, which would otherwise look like a crash.
+     */
+    synchronized void clearFailureHold() {
+        SharedPreferences.Editor e = prefs.edit().remove("dream_failed");
+        // Not while it's running: the slideshow syncs when it starts, and that start isn't a crash.
+        if (!Slideshow.isRunning() && prefs.getLong("dream_started", 0) > prefs.getLong("dream_stopped", 0)) {
+            e.putLong("dream_stopped", System.currentTimeMillis());
+        }
+        e.commit();
     }
 
     /**
@@ -453,14 +472,9 @@ final class PhotoStore {
                 Log.w(TAG, "video list: " + ex.getMessage());
             }
         }
-        // A good sync clears the hour's hold after a failure (README: "./install.sh sync clears that
-        // at once"), both kinds: a give-up, and a start with no recorded stop (taken for a crash).
-        SharedPreferences.Editor e = prefs.edit().putLong("pool_at", System.currentTimeMillis()).remove("error")
-                .remove("dream_failed");
-        if (prefs.getLong("dream_started", 0) > prefs.getLong("dream_stopped", 0)) {
-            e.putLong("dream_stopped", System.currentTimeMillis());
-        }
-        e.commit();
+        prefs.edit().putLong("pool_at", System.currentTimeMillis()).remove("error").commit();
+        // A good sync clears the hour's hold after a failure (README: "./install.sh sync clears that at once").
+        clearFailureHold();
         offlineSince = -1;
         queue.clear();
         Log.i(TAG, "synced " + fetched.size() + " photos" + (videosEnabled() ? " and " + loadVideos().size() + " videos" : "")
@@ -552,27 +566,28 @@ final class PhotoStore {
             String type = string(a, "type");
             if (type != null && !want.equals(type)) continue;
             String id = a.getString("id");
-            into.put(id, new Photo(id, caption(a)));
+            into.put(id, new Photo(id, place(a), date(a)));
         }
     }
 
-    /** "Lisbon, May 2019", "May 2019" or "". */
-    private static String caption(JSONObject asset) {
-        String when = string(asset, "localDateTime");
-        if (when == null) when = string(asset, "fileCreatedAt");
-        String date = "";
-        if (when != null && when.length() >= 10) {
-            try {
-                Date d = new SimpleDateFormat("yyyy-MM-dd", Locale.US).parse(when.substring(0, 10));
-                date = new SimpleDateFormat("MMMM yyyy", Locale.getDefault()).format(d);
-            } catch (Exception ignored) {
-                // keep the caption empty rather than show a raw timestamp
-            }
-        }
+    /** The city from the photo's location, or "". */
+    private static String place(JSONObject asset) {
         JSONObject exif = asset.optJSONObject("exifInfo");
         String city = exif == null ? null : string(exif, "city");
-        if (city == null || city.length() == 0) return date;
-        return date.length() == 0 ? city : city + ", " + date;
+        return city == null ? "" : city;
+    }
+
+    /** When it was taken, in local time where it was taken: "Jun 20, 2022" in the TV's language, or "". */
+    private static String date(JSONObject asset) {
+        String when = string(asset, "localDateTime");
+        if (when == null) when = string(asset, "fileCreatedAt");
+        if (when == null || when.length() < 10) return "";
+        try {
+            Date d = new SimpleDateFormat("yyyy-MM-dd", Locale.US).parse(when.substring(0, 10));
+            return java.text.DateFormat.getDateInstance(java.text.DateFormat.MEDIUM, Locale.getDefault()).format(d);
+        } catch (Exception ignored) {
+            return ""; // nothing rather than a raw timestamp
+        }
     }
 
     // ---------------------------------------------------------------- showing photos
@@ -609,7 +624,7 @@ final class PhotoStore {
                     f.setLastModified(System.currentTimeMillis());
                     lastShownId = p.id;
                     offlineSince = -1;
-                    return new Shown(b, p.caption);
+                    return Shown.photo(b, p.caption, p.date);
                 } catch (HttpError e) {
                     if (e.code == 404) continue; // deleted on the server since the last sync
                     goOffline(e);
@@ -677,8 +692,8 @@ final class PhotoStore {
         }
         String id = f.getName().substring(0, f.getName().length() - 4);
         lastShownId = id;
-        String c = captions().get(id);
-        return new Shown(b, c == null ? "" : c);
+        Photo p = captions().get(id);
+        return p == null ? Shown.photo(b, "", "") : Shown.photo(b, p.caption, p.date);
     }
 
     static Bitmap decode(File f, int width, int height) {
@@ -746,7 +761,8 @@ final class PhotoStore {
                 JSONArray a = new JSONArray(new String(readAll(new FileInputStream(poolFile)), "UTF-8"));
                 for (int i = 0; i < a.length(); i++) {
                     JSONArray p = a.getJSONArray(i);
-                    pool.add(new Photo(p.getString(0), p.optString(1, "")));
+                    if (p.length() < 3) throw new JSONException("an older list, without dates");
+                    pool.add(new Photo(p.getString(0), p.optString(1, ""), p.optString(2, "")));
                 }
             } catch (Exception e) {
                 Log.w(TAG, "photo list unreadable, will sync again", e);
@@ -758,7 +774,7 @@ final class PhotoStore {
 
     private void savePool(List<Photo> photos) throws IOException {
         JSONArray a = new JSONArray();
-        for (Photo p : photos) a.put(new JSONArray().put(p.id).put(p.caption));
+        for (Photo p : photos) a.put(new JSONArray().put(p.id).put(p.caption).put(p.date));
         File tmp = new File(poolFile.getPath() + ".tmp");
         OutputStream out = new FileOutputStream(tmp);
         try {
@@ -779,7 +795,8 @@ final class PhotoStore {
                 JSONArray a = new JSONArray(new String(readAll(new FileInputStream(videoFile)), "UTF-8"));
                 for (int i = 0; i < a.length(); i++) {
                     JSONArray p = a.getJSONArray(i);
-                    videos.add(new Photo(p.getString(0), p.optString(1, "")));
+                    if (p.length() < 3) throw new JSONException("an older list, without dates");
+                    videos.add(new Photo(p.getString(0), p.optString(1, ""), p.optString(2, "")));
                 }
             } catch (Exception e) {
                 Log.w(TAG, "video list unreadable, will sync again", e);
@@ -791,7 +808,7 @@ final class PhotoStore {
 
     private static void saveList(File file, List<Photo> items) throws IOException {
         JSONArray a = new JSONArray();
-        for (Photo p : items) a.put(new JSONArray().put(p.id).put(p.caption));
+        for (Photo p : items) a.put(new JSONArray().put(p.id).put(p.caption).put(p.date));
         File tmp = new File(file.getPath() + ".tmp");
         OutputStream out = new FileOutputStream(tmp);
         try {
@@ -802,10 +819,10 @@ final class PhotoStore {
         if (!tmp.renameTo(file)) throw new IOException("could not save " + file.getName());
     }
 
-    private Map<String, String> captions() {
+    private Map<String, Photo> captions() {
         if (captions == null) {
-            captions = new HashMap<String, String>();
-            for (Photo p : loadPool()) captions.put(p.id, p.caption);
+            captions = new HashMap<String, Photo>();
+            for (Photo p : loadPool()) captions.put(p.id, p);
         }
         return captions;
     }
