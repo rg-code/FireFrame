@@ -4,6 +4,7 @@ import android.app.Activity;
 import android.content.ActivityNotFoundException;
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.graphics.Matrix;
 import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.graphics.Typeface;
@@ -334,8 +335,9 @@ public class HomeActivity extends Activity {
                 final Bitmap b = shown != null ? shown.bitmap : store.randomSaved(w, h);
                 final String by = shown == null ? "" : shown.title + (shown.artist.length() > 0 ? "\n" + shown.artist : "")
                         + (shown.caption.length() > 0 ? "\n" + shown.caption : "");
-                // Paintings sit whole on the right, clear of the menu; photos fill the screen.
-                final boolean whole = shown != null && b != null && b.getWidth() * 9 < b.getHeight() * 16;
+                // Paintings cover at least three quarters of the screen, aligned right (away from the
+                // menu), like the screensaver's (ArtStore.displayScale); photos fill the screen.
+                final boolean painting = shown != null && b != null;
                 main.post(new Runnable() {
                     @Override
                     public void run() {
@@ -345,7 +347,19 @@ public class HomeActivity extends Activity {
                         }
                         Drawable old = wallpaper.getDrawable();
                         credit.setText(by);
-                        wallpaper.setScaleType(whole ? ImageView.ScaleType.FIT_END : ImageView.ScaleType.CENTER_CROP);
+                        if (painting) {
+                            int sw = wallpaper.getWidth() > 0 ? wallpaper.getWidth() : w;
+                            int sh = wallpaper.getHeight() > 0 ? wallpaper.getHeight() : h;
+                            float s = ArtStore.displayScale(b.getWidth(), b.getHeight(), sw, sh);
+                            float pw = b.getWidth() * s, ph = b.getHeight() * s;
+                            Matrix m = new Matrix();
+                            m.setScale(s, s);
+                            m.postTranslate(pw <= sw ? sw - pw : (sw - pw) / 2f, ph > sh ? (sh - ph) * 0.35f : (sh - ph) / 2f);
+                            wallpaper.setScaleType(ImageView.ScaleType.MATRIX);
+                            wallpaper.setImageMatrix(m);
+                        } else {
+                            wallpaper.setScaleType(ImageView.ScaleType.CENTER_CROP);
+                        }
                         if (b == null) {
                             wallpaper.setAlpha(0f);
                         } else {

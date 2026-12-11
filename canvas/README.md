@@ -83,6 +83,8 @@ Paintings in Art Mode stay until you delete them there, like your own photos.
 ./install.sh immich http://192.168.1.20:2283 YOUR_API_KEY              # whole library
 ./install.sh immich http://192.168.1.20:2283 YOUR_API_KEY ALBUM_UUID   # or one album
 ./install.sh immich people on   # only photos with people in them (no receipts or screenshots)
+./install.sh immich count 200   # keep 200 photos (default 40)
+./install.sh immich rotate 21   # replace all of them every 21 days (default: four new a day)
 ./install.sh immich sync     # fetch the list again and save more photos now
 ./install.sh immich off      # forget the server, delete the saved photos (not the ones in Art Mode)
 ./install.sh upload http://192.168.1.60:18080/123456   # then send them, with add-from-phone open
@@ -105,7 +107,9 @@ fetches new ones.
 **What Canvas saves.** With an album, every photo in it is a candidate, and photos taken out of the
 album leave Canvas's folder at the next sync (every 12 hours). Without one, Canvas picks from a
 random 1000 photos of the library, refreshed every 12 hours. 40 photos stay in
-`/sdcard/Pictures/Canvas Art` as `immich-*.jpg`, four new ones a day. Each is saved at 3840 x 2160: a
+`/sdcard/Pictures/Canvas Art` as `immich-*.jpg` (`immich count N` for more), four new ones a day. With
+`immich rotate DAYS`, the whole set is replaced every DAYS instead: the folder is emptied and the
+background job (every 3 hours) fills a new set, a hundred or so photos per run. Each is saved at 3840 x 2160: a
 photo close to 16:9 fills the screen, and anything taller (portrait, square, 4:3, 3:2) goes on the mat
 with its place and month as the label, so Art Mode doesn't crop it. With `mat off`, every photo is
 cropped to fill the screen. Videos, trashed photos and live-photo halves are skipped. Archived photos
@@ -114,7 +118,8 @@ are only used when they're in the chosen album.
 **Getting them into Art Mode.** Like the paintings, photos reach Art Mode's collection only through
 `./install.sh upload` with the add-from-phone screen open. It sends what hasn't been sent yet, paintings
 and photos together. Photos in Art Mode stay until you delete them there, even after they rotate out
-of Canvas's folder.
+of Canvas's folder. So after each new set, run `upload` again, and delete the old set in Art Mode
+if you want only the new one showing (Canvas can't remove pictures from Art Mode).
 
 `http://` addresses work (Canvas allows plain HTTP for a server on your network); a Tailscale or
 other HTTPS address works too. The API key is kept in Canvas's private settings and never printed.

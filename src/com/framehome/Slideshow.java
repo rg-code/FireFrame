@@ -7,10 +7,15 @@ import android.animation.ObjectAnimator;
 import android.content.Context;
 import android.graphics.Bitmap;
 import android.graphics.Color;
+import android.graphics.Matrix;
 import android.graphics.Typeface;
 import android.graphics.drawable.BitmapDrawable;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
+import android.media.AudioManager;
+import android.media.MediaPlayer;
+import android.net.Uri;
+import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
@@ -24,6 +29,7 @@ import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
+import android.widget.VideoView;
 
 import java.util.Date;
 import java.util.Random;
@@ -34,7 +40,11 @@ import java.util.concurrent.Executors;
  * Full-screen photos from {@link PhotoStore}, alternating with paintings from {@link ArtStore} when
  * both are available. Each one crossfades in. Photos drift slowly (landscape ones fill the screen,
  * portrait ones sit centred on black) with the place and month in the lower left; paintings are
- * shown whole and still, with their title, artist and one sentence about them. The time and the
+ * shown still, covering at least three quarters of the screen (whole when that's enough, else
+ * enlarged and trimmed: see {@link ArtStore#displayScale}), with their title, artist and one
+ * sentence about them. Photos, paintings and (with videos on) Immich videos take strict turns while
+ * they're available: photo, painting, video. Videos play muted and full screen to the end, under
+ * the clock and caption, and the next picture fades in over their last frame. The time and the
  * weather are in the lower right. The next picture is fetched while the current one is on screen.
  * Used by the screensaver and by its preview.
  */
@@ -52,6 +62,9 @@ final class Slideshow {
     }
 
     private static final long FADE_MS = 1600;
+    // A video that hasn't started by then is skipped.
+    private static final long VIDEO_START_MS = 20_000;
+    private static final int PHOTO = 0, ART = 1, VIDEO = 2;
     private static final long RETRY_MS = 60_000;
     private static final int PAPER = 0xFFF2F2F0;
 
@@ -64,6 +77,7 @@ final class Slideshow {
     private final FrameLayout root;
     private final FrameLayout stage;
     private final ImageView[] layers = new ImageView[2];
+    private final VideoView video;
     private final Animator[] drifts = new Animator[2];
     private final TextView caption;
     private final LinearLayout card;
@@ -81,7 +95,29 @@ final class Slideshow {
     private boolean askedHost;
     private int front;
     private long nextDue;
-    private boolean preferArt = true;
+    private int lastKind = VIDEO; // so the first is a photo
+    private Runnable pending;     // shows the next picture once nextDue has passed
+    private boolean videoActive;  // a video is on screen or starting
+    private boolean videoDone;
+    private String videoId;
+
+    private final Runnable videoStuck = new Runnable() {
+        @Override
+        public void run() {
+            final String id = videoId;
+            finishVideo();
+            reportVideoFailure(id, "didn't start within " + VIDEO_START_MS / 1000 + " s");
+        }
+    };
+
+    private final Runnable stopVideo = new Runnable() {
+        @Override
+        public void run() {
+            video.stopPlayback();
+            video.setVisibility(View.INVISIBLE);
+            videoActive = false;
+        }
+    };
 
     private final Runnable fetch = new Runnable() {
         @Override
@@ -115,6 +151,14 @@ final class Slideshow {
 
         stage = new FrameLayout(context);
         root.addView(stage, match());
+
+        // Beneath the picture layers: a picture fading out reveals the video, and fading in covers it.
+        video = new VideoView(context);
+        video.setVisibility(View.INVISIBLE);
+        if (Build.VERSION.SDK_INT >= 26) video.setAudioFocusRequest(AudioManager.AUDIOFOCUS_NONE);
+        FrameLayout.LayoutParams vp = new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT, Gravity.CENTER);
+        stage.addView(video, vp);
         for (int i = 0; i < 2; i++) {
             ImageView v = new ImageView(context);
             v.setAlpha(0f);
@@ -194,6 +238,10 @@ final class Slideshow {
         runningCount--;
         main.removeCallbacksAndMessages(null);
         io.shutdownNow();
+        pending = null;
+        video.stopPlayback();
+        video.setVisibility(View.INVISIBLE);
+        videoActive = false;
         for (int i = 0; i < 2; i++) {
             if (drifts[i] != null) drifts[i].cancel();
             layers[i].animate().cancel();
@@ -215,35 +263,46 @@ final class Slideshow {
                     @Override
                     public void run() {
                         if (!running) {
-                            if (shown != null) shown.bitmap.recycle();
+                            if (shown != null) shown.recycle();
                             return;
                         }
-                        long wait = Math.max(0, nextDue - SystemClock.uptimeMillis());
-                        main.postDelayed(new Runnable() {
+                        // Checks nextDue when it runs, so a video that ends early (or late) moves it.
+                        pending = new Runnable() {
                             @Override
                             public void run() {
                                 if (!running) {
-                                    if (shown != null) shown.bitmap.recycle();
+                                    if (shown != null) shown.recycle();
                                     return;
                                 }
+                                long wait = nextDue - SystemClock.uptimeMillis();
+                                if (wait > 0) {
+                                    main.postDelayed(this, wait);
+                                    return;
+                                }
+                                pending = null;
                                 if (shown == null) showEmpty(empty);
                                 else show(shown);
                             }
-                        }, wait);
+                        };
+                        main.post(pending);
                     }
                 });
             }
         });
     }
 
-    /** Alternates between photos and art while both can be shown; otherwise whichever can. */
+    /** Photos, paintings and videos in turn while they can be shown; otherwise whichever can. */
     private PhotoStore.Shown pick(int w, int h) {
         PhotoStore.Shown s = null;
-        boolean tryArt = preferArt;
-        if (tryArt) s = art.next(w, h);
-        if (s == null) s = store.next(w, h);
-        if (s == null && !tryArt) s = art.next(w, h);
-        preferArt = !preferArt;
+        // Photo, painting, video, in turn. The kind after the one actually picked last, so one that
+        // can't be shown right now doesn't put two of another kind in a row; then the others.
+        for (int i = 1; i <= 3 && s == null; i++) {
+            int kind = (lastKind + i) % 3;
+            if (kind == PHOTO) s = store.next(w, h);
+            else if (kind == ART) s = art.next(w, h);
+            else s = store.nextVideo();
+            if (s != null) lastKind = kind;
+        }
         return s;
     }
 
@@ -281,8 +340,19 @@ final class Slideshow {
     }
 
     private void show(PhotoStore.Shown shown) {
+        if (shown.videoId != null) {
+            showVideo(shown);
+            return;
+        }
         shownAny = true;
         message.setVisibility(View.GONE);
+        // Coming from a video: its last frame stays under the fade, then it stops.
+        main.removeCallbacks(videoStuck);
+        if (videoActive) {
+            videoDone = true;
+            main.removeCallbacks(stopVideo);
+            main.postDelayed(stopVideo, FADE_MS + 100);
+        }
         final int back = 1 - front;
         final ImageView in = layers[back];
         final ImageView out = layers[front];
@@ -291,12 +361,25 @@ final class Slideshow {
         if (drifts[back] != null) drifts[back].cancel();
         in.animate().cancel();
         release(in);
-        // Paintings are shown whole inside the title-safe area, like a print on a black mat.
         boolean portrait = shown.art || shown.bitmap.getHeight() > shown.bitmap.getWidth();
-        in.setScaleType(portrait ? ImageView.ScaleType.FIT_CENTER : ImageView.ScaleType.CENTER_CROP);
-        if (shown.art) in.setPadding(dp(48), dp(27), dp(48), dp(27));
-        else in.setPadding(0, 0, 0, 0);
-        in.setImageBitmap(shown.bitmap);
+        in.setPadding(0, 0, 0, 0);
+        if (shown.art) {
+            // At least three quarters of the screen; a trimmed painting keeps more of its top.
+            int sw = root.getWidth(), sh = root.getHeight();
+            int bw = shown.bitmap.getWidth(), bh = shown.bitmap.getHeight();
+            float s = ArtStore.displayScale(bw, bh, sw, sh);
+            float dx = (sw - bw * s) / 2f;
+            float dy = bh * s > sh ? (sh - bh * s) * 0.35f : (sh - bh * s) / 2f;
+            Matrix m = new Matrix();
+            m.setScale(s, s);
+            m.postTranslate(dx, dy);
+            in.setScaleType(ImageView.ScaleType.MATRIX);
+            in.setImageBitmap(shown.bitmap);
+            in.setImageMatrix(m);
+        } else {
+            in.setScaleType(portrait ? ImageView.ScaleType.FIT_CENTER : ImageView.ScaleType.CENTER_CROP);
+            in.setImageBitmap(shown.bitmap);
+        }
         in.setScaleX(1f);
         in.setScaleY(1f);
         in.setTranslationX(0f);
@@ -353,14 +436,91 @@ final class Slideshow {
     }
 
     /**
+     * Streams an Immich video, muted, under the current picture, which fades out once the video
+     * starts. Its end (or a failure) shows the next picture at once.
+     */
+    private void showVideo(final PhotoStore.Shown shown) {
+        main.removeCallbacks(stopVideo);
+        main.removeCallbacks(videoStuck);
+        videoActive = true;
+        videoDone = false;
+        videoId = shown.videoId;
+        final String id = shown.videoId;
+        video.setVisibility(View.VISIBLE);
+        video.setOnPreparedListener(new MediaPlayer.OnPreparedListener() {
+            @Override
+            public void onPrepared(MediaPlayer mp) {
+                if (!running || videoDone || !id.equals(videoId)) return;
+                main.removeCallbacks(videoStuck);
+                mp.setVolume(0f, 0f);
+                mp.setLooping(false);
+                video.start();
+                shownAny = true;
+                message.setVisibility(View.GONE);
+                final ImageView out = layers[front];
+                if (drifts[front] != null) drifts[front].cancel();
+                out.animate().cancel();
+                out.animate().alpha(0f).setDuration(FADE_MS).setListener(null).start();
+                card.setVisibility(View.GONE);
+                caption.setText(shown.caption);
+                caption.setAlpha(0f);
+                caption.animate().alpha(0.8f).setDuration(FADE_MS).start();
+            }
+        });
+        video.setOnCompletionListener(new MediaPlayer.OnCompletionListener() {
+            @Override
+            public void onCompletion(MediaPlayer mp) {
+                if (id.equals(videoId)) finishVideo();
+            }
+        });
+        video.setOnErrorListener(new MediaPlayer.OnErrorListener() {
+            @Override
+            public boolean onError(MediaPlayer mp, int what, int extra) {
+                if (id.equals(videoId)) {
+                    finishVideo();
+                    reportVideoFailure(id, "player error " + what + "/" + extra);
+                }
+                return true; // no dialog
+            }
+        });
+        video.setVideoURI(Uri.parse(store.videoUrl(id)), store.videoHeaders());
+        main.postDelayed(videoStuck, VIDEO_START_MS);
+        // The next picture waits for the video's end; fetch it meanwhile.
+        nextDue = SystemClock.uptimeMillis() + 24L * 60 * 60 * 1000;
+        fetchNext();
+    }
+
+    /** The video ended or failed: the next picture now. Stays on its last frame until that fades in. */
+    private void finishVideo() {
+        if (!videoActive || videoDone) return;
+        videoDone = true;
+        main.removeCallbacks(videoStuck);
+        nextDue = SystemClock.uptimeMillis();
+        if (pending != null) {
+            main.removeCallbacks(pending);
+            main.post(pending);
+        }
+    }
+
+    private void reportVideoFailure(final String id, final String why) {
+        final ExecutorService exec = io;
+        if (exec == null || exec.isShutdown() || id == null) return;
+        exec.execute(new Runnable() {
+            @Override
+            public void run() {
+                store.videoFailed(id, why);
+            }
+        });
+    }
+
+    /**
      * Narrow paintings leave black space at the sides: the card goes there, as wide as that space,
      * so it doesn't cover the painting. Wide ones leave none, and the card sits over the lower left.
      */
     private void fitCard(int bw, int bh) {
-        int availW = root.getWidth() - dp(96);
-        int availH = root.getHeight() - dp(54);
-        if (availW <= 0 || availH <= 0) return;
-        int shownW = Math.min(availW, Math.round((float) availH * bw / bh));
+        int sw = root.getWidth(), sh = root.getHeight();
+        if (sw <= 0 || sh <= 0) return;
+        int shownW = Math.min(sw, Math.round(bw * ArtStore.displayScale(bw, bh, sw, sh)));
         int side = (root.getWidth() - shownW) / 2 - dp(48) - dp(24);
         int max = side >= dp(220) ? side : dp(560);
         for (TextView t : new TextView[] {cardTitle, cardArtist, cardCaption}) t.setMaxWidth(max);

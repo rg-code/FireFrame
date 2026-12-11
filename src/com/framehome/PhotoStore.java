@@ -42,6 +42,10 @@ import java.util.Random;
  * (GET /api/assets/{id}/thumbnail?size=preview, about 1440 px) as they are shown, and the newest
  * CACHE_MAX stay on the TV, so the screensaver keeps working while the server is offline.
  *
+ * With "videos" on (./install.sh videos on), a second list holds up to VIDEO_MAX videos (same
+ * album and people filter), streamed in the screensaver from /api/assets/{id}/video/playback (needs
+ * asset.view only). Videos aren't saved on the TV, so they only play while Immich answers.
+ *
  * With "people" on (./install.sh people on), only photos in which Immich found a face are used, so
  * receipts, screenshots and documents stay out. That needs the v3.2 filter's hasPeople.
  *
@@ -57,6 +61,7 @@ final class PhotoStore {
     private static final int PAGE_SIZE = 250;
     private static final int POOL_MAX = 2000;
     private static final int RANDOM_SIZE = 1000;
+    private static final int VIDEO_MAX = 300;
     private static final int CACHE_MAX = 80;
     private static final long POOL_TTL_MS = 12L * 60 * 60 * 1000;
     private static final long OFFLINE_RETRY_MS = 10L * 60 * 1000;
@@ -73,26 +78,36 @@ final class PhotoStore {
 
     /** A photo (caption: place and month) or an artwork from {@link ArtStore} (title, artist, one sentence). */
     static final class Shown {
-        final Bitmap bitmap;
+        final Bitmap bitmap;   // null for a video
         final String caption;
         final boolean art;
         final String title;
         final String artist;
+        final String videoId;  // an Immich video to stream, or null
 
         Shown(Bitmap bitmap, String caption) {
-            this.bitmap = bitmap;
-            this.caption = caption;
-            this.art = false;
-            this.title = "";
-            this.artist = "";
+            this(bitmap, caption, false, "", "", null);
         }
 
         Shown(Bitmap bitmap, String title, String artist, String caption) {
+            this(bitmap, caption, true, title, artist, null);
+        }
+
+        private Shown(Bitmap bitmap, String caption, boolean art, String title, String artist, String videoId) {
             this.bitmap = bitmap;
             this.caption = caption;
-            this.art = true;
+            this.art = art;
             this.title = title;
             this.artist = artist;
+            this.videoId = videoId;
+        }
+
+        static Shown video(String id, String caption) {
+            return new Shown(null, caption, false, "", "", id);
+        }
+
+        void recycle() {
+            if (bitmap != null && !bitmap.isRecycled()) bitmap.recycle();
         }
     }
 
@@ -116,7 +131,11 @@ final class PhotoStore {
     private final File photoDir;
     private final File localDir;
     private final File poolFile;
+    private final File videoFile;
     private final Random random = new Random();
+    private List<Photo> videos;
+    private final List<Photo> videoQueue = new ArrayList<Photo>();
+    private int videoPos;
 
     private List<Photo> pool;
     private Map<String, String> captions;
@@ -131,6 +150,7 @@ final class PhotoStore {
         photoDir.mkdirs();
         localDir = new File(context.getFilesDir(), "local");
         poolFile = new File(context.getFilesDir(), "pool.json");
+        videoFile = new File(context.getFilesDir(), "videos.json");
     }
 
     // ---------------------------------------------------------------- configuration
@@ -156,6 +176,66 @@ final class PhotoStore {
 
     boolean configured() {
         return url().length() > 0 && apiKey().length() > 0;
+    }
+
+    /** Immich videos in the screensaver, taking turns with photos and paintings. Off by default. */
+    boolean videosEnabled() {
+        return prefs.getBoolean("videos", false);
+    }
+
+    /** Changing it fetches the lists again at the next sync. */
+    synchronized void setVideosEnabled(boolean on) {
+        if (on == videosEnabled()) return;
+        prefs.edit().putBoolean("videos", on).remove("pool_at").commit();
+        if (!on) {
+            videoFile.delete();
+            videos = null;
+            videoQueue.clear();
+        }
+    }
+
+    synchronized int videoCount() {
+        return videosEnabled() ? loadVideos().size() : 0;
+    }
+
+    /**
+     * The next video to stream, or null if videos are off, none are listed, or Immich was
+     * unreachable in the last few minutes. The screensaver reports a failed one with {@link #videoFailed}.
+     */
+    synchronized Shown nextVideo() {
+        if (!videosEnabled() || !configured() || inOfflineCooldown()) return null;
+        if (videoQueue.isEmpty()) {
+            videoQueue.addAll(loadVideos());
+            Collections.shuffle(videoQueue, random);
+            videoPos = 0;
+        }
+        if (videoQueue.isEmpty()) return null;
+        if (videoPos >= videoQueue.size()) {
+            Collections.shuffle(videoQueue, random);
+            videoPos = 0;
+        }
+        Photo v = videoQueue.get(videoPos++);
+        return Shown.video(v.id, v.caption);
+    }
+
+    /** A video that wouldn't play: if Immich doesn't answer either, photos come from the TV for a while. */
+    void videoFailed(String id, String why) {
+        Log.w(TAG, "video " + id + " didn't play: " + why);
+        if (!pingOnce()) {
+            synchronized (this) {
+                goOffline(new IOException("Immich didn't answer while playing a video."));
+            }
+        }
+    }
+
+    String videoUrl(String id) {
+        return url() + "/api/assets/" + id + "/video/playback";
+    }
+
+    Map<String, String> videoHeaders() {
+        Map<String, String> h = new HashMap<String, String>();
+        h.put("x-api-key", apiKey());
+        return h;
     }
 
     /** Only photos with people in them (Immich's face detection). Off by default. */
@@ -280,6 +360,9 @@ final class PhotoStore {
     synchronized void clear() {
         prefs.edit().clear().commit();
         poolFile.delete();
+        videoFile.delete();
+        videos = null;
+        videoQueue.clear();
         File[] files = photoDir.listFiles();
         if (files != null) for (File f : files) f.delete();
         for (File f : localFiles()) f.delete();
@@ -292,7 +375,9 @@ final class PhotoStore {
     synchronized String describe() {
         if (!configured()) return "";
         return "Immich " + url() + ", " + (album().length() > 0 ? "album " + album() : "whole library")
-                + (peopleOnly() ? ", photos with people only" : "") + ", a new photo every " + intervalSeconds() + " s.";
+                + (peopleOnly() ? ", photos with people only" : "")
+                + (videosEnabled() ? ", " + loadVideos().size() + " videos" : "")
+                + ", a new photo every " + intervalSeconds() + " s.";
     }
 
     /** One or two sentences for the home screen's menu. */
@@ -357,10 +442,29 @@ final class PhotoStore {
                     + (peopleOnly() ? " (Only photos with people: ./install.sh people off to use all.)" : ""));
         }
         savePool(fetched);
-        prefs.edit().putLong("pool_at", System.currentTimeMillis()).remove("error").remove("dream_failed").commit();
+        if (videosEnabled()) {
+            // Videos are a bonus: a failure here keeps the last list and doesn't fail the sync.
+            try {
+                List<Photo> v = fetchList(newShape, "VIDEO", VIDEO_MAX);
+                saveList(videoFile, v);
+                videos = v;
+                videoQueue.clear();
+            } catch (Exception ex) {
+                Log.w(TAG, "video list: " + ex.getMessage());
+            }
+        }
+        // A good sync clears the hour's hold after a failure (README: "./install.sh sync clears that
+        // at once"), both kinds: a give-up, and a start with no recorded stop (taken for a crash).
+        SharedPreferences.Editor e = prefs.edit().putLong("pool_at", System.currentTimeMillis()).remove("error")
+                .remove("dream_failed");
+        if (prefs.getLong("dream_started", 0) > prefs.getLong("dream_stopped", 0)) {
+            e.putLong("dream_stopped", System.currentTimeMillis());
+        }
+        e.commit();
         offlineSince = -1;
         queue.clear();
-        Log.i(TAG, "synced " + fetched.size() + " photos from Immich " + version[0] + "." + version[1]);
+        Log.i(TAG, "synced " + fetched.size() + " photos" + (videosEnabled() ? " and " + loadVideos().size() + " videos" : "")
+                + " from Immich " + version[0] + "." + version[1]);
         return fetched.size();
     }
 
@@ -391,31 +495,36 @@ final class PhotoStore {
     }
 
     private List<Photo> fetchPool(boolean newShape) throws IOException, JSONException {
+        return fetchList(newShape, "IMAGE", POOL_MAX);
+    }
+
+    /** Photos ("IMAGE") or videos ("VIDEO"): every one in the album, or a random sample of the library. */
+    private List<Photo> fetchList(boolean newShape, String type, int max) throws IOException, JSONException {
         Map<String, Photo> found = new LinkedHashMap<String, Photo>();
         String album = album();
         if (album.length() > 0) {
             String cursor = null;
             int page = 1;
-            while (found.size() < POOL_MAX) {
+            while (found.size() < max) {
                 JSONObject body = new JSONObject().put("size", PAGE_SIZE).put("withExif", true);
                 if (newShape) {
-                    body.put("filter", filter(album, peopleOnly()));
+                    body.put("filter", filter(album, peopleOnly(), type));
                     if (cursor != null) body.put("cursor", cursor);
                 } else {
-                    body.put("albumIds", new JSONArray().put(album)).put("type", "IMAGE").put("page", page);
+                    body.put("albumIds", new JSONArray().put(album)).put("type", type).put("page", page);
                 }
                 JSONObject assets = new JSONObject(post("/api/search/metadata", body)).getJSONObject("assets");
-                collect(assets.getJSONArray("items"), found);
+                collect(assets.getJSONArray("items"), found, type);
                 String next = string(assets, newShape ? "nextCursor" : "nextPage");
                 if (next == null || next.length() == 0) break;
                 cursor = next;
                 page++;
             }
         } else {
-            JSONObject body = new JSONObject().put("size", RANDOM_SIZE).put("withExif", true);
-            if (newShape) body.put("filter", filter(null, peopleOnly()));
-            else body.put("type", "IMAGE");
-            collect(new JSONArray(post("/api/search/random", body)), found);
+            JSONObject body = new JSONObject().put("size", Math.min(RANDOM_SIZE, max)).put("withExif", true);
+            if (newShape) body.put("filter", filter(null, peopleOnly(), type));
+            else body.put("type", type);
+            collect(new JSONArray(post("/api/search/random", body)), found, type);
         }
         return new ArrayList<Photo>(found.values());
     }
@@ -425,11 +534,11 @@ final class PhotoStore {
      * and live-photo halves have to be filtered out here. Archived photos are shown only when they
      * are in the chosen album, since archiving usually means "keep it off the timeline".
      */
-    private static JSONObject filter(String album, boolean people) throws JSONException {
+    private static JSONObject filter(String album, boolean people, String type) throws JSONException {
         JSONArray visibility = new JSONArray().put("timeline");
         if (album != null) visibility.put("archive");
         JSONObject f = new JSONObject()
-                .put("type", new JSONObject().put("eq", "IMAGE"))
+                .put("type", new JSONObject().put("eq", type))
                 .put("visibility", new JSONObject().put("in", visibility))
                 .put("trashedAt", new JSONObject().put("eq", JSONObject.NULL));
         if (album != null) f.put("albumIds", new JSONObject().put("any", new JSONArray().put(album)));
@@ -437,11 +546,11 @@ final class PhotoStore {
         return f;
     }
 
-    private static void collect(JSONArray items, Map<String, Photo> into) throws JSONException {
+    private static void collect(JSONArray items, Map<String, Photo> into, String want) throws JSONException {
         for (int i = 0; i < items.length(); i++) {
             JSONObject a = items.getJSONObject(i);
             String type = string(a, "type");
-            if (type != null && !"IMAGE".equals(type)) continue;
+            if (type != null && !want.equals(type)) continue;
             String id = a.getString("id");
             into.put(id, new Photo(id, caption(a)));
         }
@@ -660,6 +769,37 @@ final class PhotoStore {
         if (!tmp.renameTo(poolFile)) throw new IOException("could not save the photo list");
         pool = photos;
         captions = null;
+    }
+
+    private List<Photo> loadVideos() {
+        if (videos != null) return videos;
+        videos = new ArrayList<Photo>();
+        if (videoFile.exists()) {
+            try {
+                JSONArray a = new JSONArray(new String(readAll(new FileInputStream(videoFile)), "UTF-8"));
+                for (int i = 0; i < a.length(); i++) {
+                    JSONArray p = a.getJSONArray(i);
+                    videos.add(new Photo(p.getString(0), p.optString(1, "")));
+                }
+            } catch (Exception e) {
+                Log.w(TAG, "video list unreadable, will sync again", e);
+                videos.clear();
+            }
+        }
+        return videos;
+    }
+
+    private static void saveList(File file, List<Photo> items) throws IOException {
+        JSONArray a = new JSONArray();
+        for (Photo p : items) a.put(new JSONArray().put(p.id).put(p.caption));
+        File tmp = new File(file.getPath() + ".tmp");
+        OutputStream out = new FileOutputStream(tmp);
+        try {
+            out.write(a.toString().getBytes("UTF-8"));
+        } finally {
+            out.close();
+        }
+        if (!tmp.renameTo(file)) throw new IOException("could not save " + file.getName());
     }
 
     private Map<String, String> captions() {

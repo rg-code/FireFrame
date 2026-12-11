@@ -28,7 +28,8 @@ public class ArtJob extends JobService {
             @Override
             public void run() {
                 // Together well inside the 10 minutes a job may run.
-                int photos = ImmichStore.get(getApplicationContext()).refresh(12, 3 * 60_000, false);
+                // Photos up to the budget, so a new set of a few hundred fills in a few runs.
+                int photos = ImmichStore.get(getApplicationContext()).refresh(500, 4 * 60_000, false);
                 int n = ArtStore.get(getApplicationContext()).refresh(12, 5 * 60_000);
                 Log.i(Config.TAG, "art job: " + n + " paintings, " + photos + " Immich photos new");
                 jobFinished(params, false);

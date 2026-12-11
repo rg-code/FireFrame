@@ -12,7 +12,7 @@ import java.io.IOException;
  * Settings over ADB, so nothing has to be typed with the remote. Shell-only (DUMP permission).
  *
  *   am broadcast -n com.framehome/.ConfigReceiver --es url http://192.168.1.20:2283 --es key KEY
- *       [--es album ALBUM_UUID] [--es people on|off] [--ei interval 20] [--ez sync true] [--ez clear true]
+ *       [--es album ALBUM_UUID] [--es people on|off] [--es videos on|off] [--ei interval 20] [--ez sync true] [--ez clear true]
  *       [--es fallback auto|aerial|amazon|sleep|none|<component>] [--es offline saved|fallback]
  *       [--es previous <component>] [--ez route true] [--es import /sdcard/DIR]
  *       [--es art on|off] [--es weather_lat 37.5 --es weather_lon -122.0] [--es weather_unit fahrenheit|celsius]
@@ -33,6 +33,8 @@ public class ConfigReceiver extends BroadcastReceiver {
                 intent.getStringExtra("album"), intent.getIntExtra("interval", 0));
         String people = intent.getStringExtra("people");
         if (people != null) store.setPeopleOnly(!"off".equals(people.trim()));
+        String videos = intent.getStringExtra("videos");
+        if (videos != null) store.setVideosEnabled(!"off".equals(videos.trim()));
         store.configureFallback(intent.getStringExtra("fallback"), intent.getStringExtra("offline"),
                 intent.getStringExtra("previous"));
         final String importDir = intent.getStringExtra("import");
@@ -51,7 +53,7 @@ public class ConfigReceiver extends BroadcastReceiver {
         new Thread("frame-config") {
             @Override
             public void run() {
-                String message = store.describe();
+                String message = "";
                 if (importDir != null) {
                     try {
                         int n = store.importBackgrounds(new File(importDir));
@@ -72,6 +74,8 @@ public class ConfigReceiver extends BroadcastReceiver {
                         message = "Sync failed: " + why + " " + message;
                     }
                 }
+                // After the sync, so it counts what was just fetched.
+                message = message + store.describe();
                 if (art.enabled() && (route || artMode != null)) {
                     // Whatever is left of the 60 s a background broadcast may take.
                     int saved = art.refresh(12, sync ? 15_000 : 35_000);

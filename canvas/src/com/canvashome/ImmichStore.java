@@ -54,7 +54,9 @@ import java.util.Set;
  * Photos are saved as "immich-*.jpg" in the photo folder ({@link Config#photoDir}), at 3840 x 2160
  * so Art Mode shows them as they were saved: a photo close to 16:9 fills the screen, anything else
  * (portrait, square, 4:3, 3:2) goes on the mat with its place and month as the label, like a
- * painting ({@link Mat}). PHOTO_MAX stay, and a few new ones rotate in each day. Files without the
+ * painting ({@link Mat}). {@link #photoMax} stay (40 unless set), and either a few new ones rotate in
+ * each day, or, with {@link #rotateDays} set, the whole set is replaced every that many days (the
+ * job fills a new set over a few runs). Files without the
  * prefix, and the paintings' "canvas-*" files, are never touched.
  *
  * Each photo is fetched at Immich's "fullsize" size first. That may be the original file, which
@@ -70,7 +72,9 @@ final class ImmichStore {
     private static final int PAGE_SIZE = 250;
     private static final int POOL_MAX = 2000;
     private static final int RANDOM_SIZE = 1000;
-    private static final int PHOTO_MAX = 40;
+    private static final int DEFAULT_MAX = 40;
+    private static final int MAX_MAX = 500;
+    private static final long DAY_MS = 24L * 60 * 60 * 1000;
     private static final long POOL_TTL_MS = 12L * 60 * 60 * 1000;
     private static final long ROTATE_MS = 24L * 60 * 60 * 1000;
     private static final int ROTATE_COUNT = 4;
@@ -141,6 +145,28 @@ final class ImmichStore {
         return url().length() > 0 && apiKey().length() > 0;
     }
 
+    /** How many photos stay in the folder: ./install.sh immich count N. */
+    int photoMax() {
+        return Math.max(1, Math.min(MAX_MAX, prefs.getInt("immich_count", DEFAULT_MAX)));
+    }
+
+    /**
+     * 0: a few new photos a day replace the oldest (the default). N: every N days all of them are
+     * replaced by a new set (./install.sh immich rotate N).
+     */
+    int rotateDays() {
+        return Math.max(0, prefs.getInt("immich_rotate_days", 0));
+    }
+
+    /** Applies the non-negative values: a count, and rotation days (0 for daily). */
+    synchronized void configureRotation(int count, int days) {
+        SharedPreferences.Editor e = prefs.edit();
+        if (count > 0) e.putInt("immich_count", Math.min(MAX_MAX, count));
+        if (days >= 0) e.putInt("immich_rotate_days", days);
+        e.commit();
+        trim();
+    }
+
     /** Only photos with people in them (Immich's face detection). Off by default. */
     boolean peopleOnly() {
         return prefs.getBoolean("immich_people", false);
@@ -170,7 +196,8 @@ final class ImmichStore {
     /** Forgets the server and deletes the saved photos (./install.sh immich off). */
     synchronized void forget() {
         prefs.edit().remove("immich_url").remove("immich_key").remove("immich_album").remove("immich_pool_at")
-                .remove("immich_error").remove("immich_rotated").remove("immich_people").commit();
+                .remove("immich_error").remove("immich_rotated").remove("immich_people").remove("immich_batch_at")
+                .commit();
         poolFile.delete();
         pool = null;
         clear();
@@ -179,7 +206,19 @@ final class ImmichStore {
     /** Not synchronized: it only reads, and must answer while a refresh is running. */
     String status() {
         if (!configured()) return "Immich: not set up (./install.sh immich URL KEY [ALBUM]).";
-        StringBuilder b = new StringBuilder("Immich: ").append(savedFiles().length).append(" photos saved, from ")
+        StringBuilder b = new StringBuilder("Immich: ").append(savedFiles().length).append(" of ").append(photoMax())
+                .append(" photos saved");
+        int days = rotateDays();
+        long batch = prefs.getLong("immich_batch_at", 0);
+        if (days > 0 && batch > 0) {
+            b.append(", all replaced every ").append(days).append(" days (next ")
+                    .append(new SimpleDateFormat("MMM d", Locale.US).format(new Date(batch + days * DAY_MS))).append(')');
+        } else if (days > 0) {
+            b.append(", all replaced every ").append(days).append(" days");
+        } else {
+            b.append(", four new a day");
+        }
+        b.append(", from ")
                 .append(album().length() > 0 ? "album " + album() : "the whole library")
                 .append(peopleOnly() ? ", photos with people only," : "").append(" at ").append(url())
                 .append(" (").append(loadPool().size()).append(" listed");
@@ -195,8 +234,9 @@ final class ImmichStore {
 
     /**
      * Refreshes the photo list if it is missing or 12 hours old, then saves up to {@code count} new
-     * photos (only a few a day once PHOTO_MAX are saved). {@code force} refreshes the list now and
-     * saves photos even if today's rotation already ran. Returns how many were saved. Never throws.
+     * photos: up to {@link #photoMax}, then only a few a day, or a whole new set every
+     * {@link #rotateDays}. {@code force} refreshes the list now and, with daily rotation, saves photos
+     * even if today's ran. Returns how many were saved. Never throws.
      */
     synchronized int refresh(int count, long budgetMs, boolean force) {
         if (!configured()) return 0;
@@ -209,9 +249,24 @@ final class ImmichStore {
                 if (loadPool().isEmpty()) return 0;
             }
         }
-        if (savedFiles().length >= PHOTO_MAX && !force) {
-            if (System.currentTimeMillis() - prefs.getLong("immich_rotated", 0) < ROTATE_MS) return 0;
+        int max = photoMax(), saved = savedFiles().length, days = rotateDays();
+        long now = System.currentTimeMillis();
+        if (days > 0) {
+            // A whole new set: the folder only stages photos for Art Mode's upload, so emptying it
+            // doesn't change what Art Mode shows.
+            if (now - prefs.getLong("immich_batch_at", 0) > days * DAY_MS) {
+                clear();
+                saved = 0;
+                prefs.edit().putLong("immich_batch_at", now).apply();
+                Log.i(Config.TAG, "Immich: starting a new set of " + max);
+            }
+            count = Math.min(count, max - saved);
+            if (count <= 0) return 0;
+        } else if (saved >= max && !force) {
+            if (now - prefs.getLong("immich_rotated", 0) < ROTATE_MS) return 0;
             count = Math.min(count, ROTATE_COUNT);
+        } else if (!force) {
+            count = Math.min(count, max - saved);
         }
         List<Photo> todo = new ArrayList<Photo>(loadPool());
         Collections.shuffle(todo, random);
@@ -501,14 +556,15 @@ final class ImmichStore {
 
     private void trim() {
         File[] files = savedFiles();
-        if (files.length <= PHOTO_MAX) return;
+        int max = photoMax();
+        if (files.length <= max) return;
         Arrays.sort(files, new Comparator<File>() {
             @Override
             public int compare(File a, File b) {
                 return Long.compare(a.lastModified(), b.lastModified());
             }
         });
-        for (int i = 0; i < files.length - PHOTO_MAX; i++) delete(files[i]);
+        for (int i = 0; i < files.length - max; i++) delete(files[i]);
     }
 
     private void scan(File f) {

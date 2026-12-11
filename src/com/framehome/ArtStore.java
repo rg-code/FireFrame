@@ -41,8 +41,8 @@ import java.util.regex.Pattern;
  * articles, made before 1930) with a caption from Wikipedia. None needs a key.
  *
  * The combined list is refreshed weekly, source by source (a source that fails keeps its last
- * list). Works are saved in turn from each source, shrunk on the TV to fit 1920 x 1080 (the TV's
- * UI resolution) with their title, artist and caption beside them. The ART_MAX most recently shown
+ * list). Works are saved in turn from each source, shrunk on the TV to the size they're shown at on
+ * a 1920 x 1080 screen (see {@link #displayScale}), with their title, artist and caption beside them. The ART_MAX most recently shown
  * stay, and a few new ones rotate in each day. Violent scenes are left out (see {@link #violent}).
  *
  * Network and disk except for the small getters: call it off the main thread.
@@ -58,6 +58,10 @@ final class ArtStore {
     private static final int ROTATE_COUNT = 4;
     // Bump when the selection rules change, so the lists are fetched again and dropped works deleted.
     private static final int LIST_VERSION = 4;
+    // Bump when the saved size changes, so works saved at the old size are fetched again.
+    private static final int SIZE_VERSION = 2;
+    /** A painting covers at least this share of the screen; see {@link #displayScale}. */
+    static final float MIN_COVER = 0.75f;
 
     /** One painting. {@code image} may be null until {@link Source#resolve} fills it in. */
     static final class Work {
@@ -149,6 +153,14 @@ final class ArtStore {
     synchronized int refresh(int count, long budgetMs) {
         if (!enabled()) return 0;
         long deadline = SystemClock.uptimeMillis() + budgetMs;
+        if (prefs.getInt("art_size", 1) != SIZE_VERSION) {
+            // Saved before paintings were enlarged to cover the screen: too small, fetch them again.
+            for (File f : savedFiles()) {
+                f.delete();
+                new File(dir, f.getName().substring(0, f.getName().length() - 4) + ".txt").delete();
+            }
+            prefs.edit().putInt("art_size", SIZE_VERSION).apply();
+        }
         if (load().isEmpty() || prefs.getInt("art_version", 0) != LIST_VERSION
                 || System.currentTimeMillis() - prefs.getLong("art_at", 0) > LIST_TTL_MS) {
             fetchLists(deadline);
@@ -198,7 +210,7 @@ final class ArtStore {
         if (files.length > 1 && f.getName().equals(lastShownId + ".jpg")) {
             f = files[(Arrays.asList(files).indexOf(f) + 1) % files.length];
         }
-        Bitmap b = decodeToFit(f, width, height);
+        Bitmap b = decodeForDisplay(f, width, height);
         if (b == null) {
             f.delete();
             return null;
@@ -435,9 +447,9 @@ final class ArtStore {
         File raw = new File(dir, fileName(w.id) + ".part");
         try {
             download(w.image, raw);
-            Bitmap b = decodeToFit(raw, 1920, 1080);
+            Bitmap b = decodeForDisplay(raw, 1920, 1080);
             if (b == null) throw new IOException("unreadable image");
-            float scale = Math.min(1920f / b.getWidth(), 1080f / b.getHeight());
+            float scale = displayScale(b.getWidth(), b.getHeight(), 1920, 1080);
             if (scale < 1f) {
                 Bitmap s = Bitmap.createScaledBitmap(b, Math.round(b.getWidth() * scale), Math.round(b.getHeight() * scale), true);
                 if (s != b) b.recycle();
@@ -477,13 +489,27 @@ final class ArtStore {
         }
     }
 
-    /** Paintings are shown whole, so only the side that limits the fit needs the full size. */
-    private static Bitmap decodeToFit(File f, int width, int height) {
+    /**
+     * The scale a {@code bw} x {@code bh} painting is shown at on a {@code sw} x {@code sh} screen:
+     * whole if that covers at least MIN_COVER of the screen, else enlarged until it does, with the
+     * overflow trimmed (top and bottom of a tall painting, the sides of a very wide one).
+     */
+    static float displayScale(int bw, int bh, int sw, int sh) {
+        float fit = Math.min((float) sw / bw, (float) sh / bh);
+        float target = MIN_COVER * sw * sh;
+        if (bw * fit * bh * fit >= target) return fit;
+        // At fit one side already spans the screen; the other grows until the visible area is enough.
+        if ((float) bw / bh < (float) sw / sh) return Math.max(fit, target / ((float) sh * bw));
+        return Math.max(fit, target / ((float) sw * bh));
+    }
+
+    /** Decoded no smaller than it will be shown, by {@link #displayScale}. */
+    private static Bitmap decodeForDisplay(File f, int width, int height) {
         BitmapFactory.Options o = new BitmapFactory.Options();
         o.inJustDecodeBounds = true;
         BitmapFactory.decodeFile(f.getPath(), o);
         if (o.outWidth <= 0 || o.outHeight <= 0) return null;
-        float scale = Math.min((float) width / o.outWidth, (float) height / o.outHeight);
+        float scale = displayScale(o.outWidth, o.outHeight, width, height);
         int sample = 1;
         while (sample * 2 * scale <= 1f) sample *= 2;
         BitmapFactory.Options d = new BitmapFactory.Options();

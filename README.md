@@ -9,8 +9,10 @@ weather, if you set a place), and nothing else.
 - **Home:** Up/Down to choose, OK to open. Menu (≡) shows Fire TV settings, a screensaver preview, and
   the screensaver's sync status. Back does nothing, so you can't fall out to Amazon's home by accident.
 - **Screensaver:** a real Android screensaver (DreamService), started by Fire OS's own timer. Photos
-  crossfade and drift slowly, with the place and month in the lower left. Paintings alternate with
-  them, shown whole and still with their title, artist and one sentence about them. The time and the
+  crossfade and drift slowly, with the place and month in the lower left. Paintings take turns with
+  them (photo, painting, photo...), shown still with their title, artist and one sentence about
+  them, and always covering at least three quarters of the screen: whole when that's enough, else
+  enlarged with the top and bottom of a tall painting (or the sides of a very wide one) trimmed. The time and the
   weather are in the lower right. The newest 80 photos and 60 paintings stay on the TV, so it keeps
   working while the Immich server is off.
 - **Fallback:** when Frame has nothing to show (no paintings saved yet, or art turned off, and no photos), the screensaver you had before (Aerial Views on this
@@ -35,6 +37,7 @@ export TV_HOST=192.168.1.50          # or the TV's Tailscale address
 ./install.sh config http://192.168.1.20:2283 YOUR_API_KEY            # whole library
 ./install.sh config http://192.168.1.20:2283 YOUR_API_KEY ALBUM_UUID # or one album
 ./install.sh people on               # only photos with people in them (no receipts or screenshots)
+./install.sh videos on               # Immich videos in the screensaver too
 ./install.sh preview                 # look at the screensaver now
 ```
 
@@ -44,6 +47,14 @@ Frame takes over.
 
 **Immich API key:** in Immich, Account settings > API keys > New, with the permissions `asset.read` and
 `asset.view` only. An album's UUID is the last part of its URL in the Immich web app.
+
+**Videos:** with `./install.sh videos on`, the screensaver also plays Immich videos, in turn with
+photos and paintings (photo, painting, video...). They play muted and full screen to the end, like
+Aerial Views, under the clock and their place and month, streamed from Immich's
+`/api/assets/{id}/video/playback` (the same `asset.view` permission). Up to 300 are listed, from the
+album or at random from the library, with the people filter if it's on. They aren't saved on the
+TV, so while Immich is offline the screensaver shows photos and paintings only. A video that won't
+start within 20 seconds is skipped.
 
 **Photos with people:** a whole library also holds receipts, screenshots and documents. With
 `./install.sh people on`, Frame uses only photos in which Immich found a face (its `hasPeople`
