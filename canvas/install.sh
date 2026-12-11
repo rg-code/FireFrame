@@ -15,6 +15,9 @@
 #   TV_HOST=... ./install.sh immich rotate DAYS|daily  replace them all every DAYS, or four new a day (default)
 #   TV_HOST=... ./install.sh immich sync|off         fetch photos now; or forget the server and delete them
 #   TV_HOST=... ./install.sh videos                  open the Immich video player now (the third icon does too)
+#   TV_HOST=... ./install.sh adb                     let Canvas press Art Mode's keys itself (the TV asks once),
+#                                                    for the automatic refresh of each new photo set
+#   TV_HOST=... ./install.sh refresh                 now: Delete All in My Photos, then send the current set
 #   TV_HOST=... ./install.sh upload ADDRESS          with Art Mode's "add from phone" screen open: sends the
 #                                                    paintings and photos not sent yet. ADDRESS
 #                                                    is the QR code's, like http://192.168.1.60:18080/123456
@@ -194,6 +197,20 @@ immich)
       echo "$(broadcast --es immich_url "$(q "$2")" --es immich_key "$(q "$key")" --es immich_album "$(q "${4:-}")")"
       ;;
   esac ;;
+adb)
+  connect
+  echo "$(broadcast --ez adb_setup true)" | head -1
+  for _ in $(seq 1 45); do
+    sleep 2
+    line="$(tv logcat -d -s Canvas:I | grep -E "debugging port" | tail -1)"
+    [ -n "$line" ] && { echo "${line#*: }"; break; }
+  done ;;
+refresh)
+  connect
+  broadcast --ez art_refresh true >/dev/null
+  echo "Refreshing Art Mode's My Photos on the TV (Delete All, then the current set). This takes a few minutes;"
+  echo "./install.sh status shows the result on its 'Art Mode refresh' line."
+  ;;
 videos)
   connect; broadcast --ez play_videos true >/dev/null; echo "Playing your Immich videos on the TV. Right skips, Back returns to Art Mode." ;;
 mat)
@@ -230,5 +247,5 @@ remove)
   echo "Canvas removed, with its paintings and Immich photos. Art Mode and the pictures already in it are as they were."
   ;;
 *)
-  sed -n '2,27p' "$0"; exit 1 ;;
+  sed -n '2,30p' "$0"; exit 1 ;;
 esac

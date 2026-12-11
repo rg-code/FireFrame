@@ -166,6 +166,20 @@ final class ImmichStore {
         return Math.max(0, prefs.getInt("immich_rotate_days", 0));
     }
 
+    /**
+     * With whole-set rotation: the current set is complete and hasn't gone into Art Mode yet
+     * ({@link ArtModeRefresh} does that, then calls {@link #markDelivered}).
+     */
+    boolean deliveryPending() {
+        long batch = prefs.getLong("immich_batch_at", 0);
+        return configured() && rotateDays() > 0 && batch > 0 && batch != prefs.getLong("immich_delivered_at", 0)
+                && savedFiles().length >= photoMax();
+    }
+
+    void markDelivered() {
+        prefs.edit().putLong("immich_delivered_at", prefs.getLong("immich_batch_at", 0)).commit();
+    }
+
     /** Applies the non-negative values: a count, and rotation days (0 for daily). */
     synchronized void configureRotation(int count, int days) {
         SharedPreferences.Editor e = prefs.edit();

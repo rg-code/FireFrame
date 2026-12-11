@@ -20,6 +20,7 @@ final class Status {
         File dir = Config.photoDir(c);
         ImmichStore immich = ImmichStore.get(c);
         b.append(immich.status()).append('\n');
+        b.append(ArtModeRefresh.describe(c)).append('\n');
         b.append(store.status()).append(" Folder: ").append(dir.getPath()).append('.');
         if ((store.enabled() || immich.configured()) && !writable(dir)) b.append(" Can't write there: run ./install.sh again (it grants storage).");
         b.append('\n').append(Schedule.describe(c));

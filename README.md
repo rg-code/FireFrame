@@ -57,6 +57,17 @@ album or at random from the library, with the people filter if it's on. They are
 TV, so while Immich is offline the screensaver shows photos and paintings only. A video that won't
 start within 20 seconds is skipped.
 
+**Alternating with Aerial Views:** `./install.sh alternate 10` makes the screensaver take turns:
+10 minutes of Frame (photos, paintings and Immich videos), then 10 minutes of Aerial Views' aerial
+videos, then Frame again, until a key or the stick's own sleep timer (Settings > Display & Sounds >
+Sleep, 20 minutes by default) ends it. A turn ends with the picture or video that crosses the line.
+The aerial videos are the ones Aerial Views plays, read from the lists inside the installed Aerial
+Views app (Apple's tvOS aerials, Amazon's Fire TV ones and community ones), streamed at 1080p,
+muted, with the place's name in the lower left. It all happens inside Frame's screensaver: Fire OS
+force-stops a third-party screensaver's app when its screensaver ends, so handing over to Aerial
+Views and coming back isn't possible. `alternate off` turns it off; without Aerial Views installed
+there are simply no aerial turns.
+
 **Photos with people:** a whole library also holds receipts, screenshots and documents. With
 `./install.sh people on`, Frame uses only photos in which Immich found a face (its `hasPeople`
 search filter, Immich 3.2 or newer), with or without an album; `people off` goes back to every photo.

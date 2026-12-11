@@ -21,6 +21,7 @@ import android.os.Looper;
 import android.os.SystemClock;
 import android.provider.Settings;
 import android.text.format.DateFormat;
+import android.util.Log;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
@@ -98,6 +99,9 @@ final class Slideshow {
     private int front;
     private long nextDue;
     private int lastKind = VIDEO; // so the first is a photo
+    // Alternation with Aerial Views' videos (see Alternator): whose turn it is, and until when.
+    private boolean aerialTurn;
+    private long turnEnds;
     private Runnable pending;     // shows the next picture once nextDue has passed
     private boolean videoActive;  // a video is on screen or starting
     private boolean videoDone;
@@ -255,6 +259,8 @@ final class Slideshow {
             }
         });
         nextDue = SystemClock.uptimeMillis();
+        aerialTurn = false;
+        turnEnds = 0;
         fetchNext();
     }
 
@@ -320,6 +326,21 @@ final class Slideshow {
     /** Photos, paintings and videos in turn while they can be shown; otherwise whichever can. */
     private PhotoStore.Shown pick(int w, int h) {
         PhotoStore.Shown s = null;
+        int minutes = Alternator.minutes(context);
+        if (minutes > 0) {
+            // Picked when the one before starts, so a turn ends with the item that crosses the line.
+            long now = SystemClock.uptimeMillis();
+            if (turnEnds == 0) turnEnds = now + minutes * 60_000L;
+            if (now >= turnEnds) {
+                aerialTurn = !aerialTurn;
+                turnEnds = now + minutes * 60_000L;
+            }
+            if (aerialTurn) {
+                Alternator.Aerial a = Alternator.next(context);
+                if (a != null) return PhotoStore.Shown.aerial(a.url, a.name);
+                aerialTurn = false; // no aerial videos: Frame carries on
+            }
+        }
         // Photo, painting, video, in turn. The kind after the one actually picked last, so one that
         // can't be shown right now doesn't put two of another kind in a row; then the others.
         for (int i = 1; i <= 3 && s == null; i++) {
@@ -516,7 +537,8 @@ final class Slideshow {
                 return true; // no dialog
             }
         });
-        video.setVideoURI(Uri.parse(store.videoUrl(id)), store.videoHeaders());
+        if (shown.aerial) video.setVideoURI(Uri.parse(id));
+        else video.setVideoURI(Uri.parse(store.videoUrl(id)), store.videoHeaders());
         main.postDelayed(videoStuck, VIDEO_START_MS);
         // The next picture waits for the video's end; fetch it meanwhile.
         nextDue = SystemClock.uptimeMillis() + 24L * 60 * 60 * 1000;
@@ -539,6 +561,11 @@ final class Slideshow {
     private void reportVideoFailure(final String id, final String why) {
         final ExecutorService exec = io;
         if (exec == null || exec.isShutdown() || id == null) return;
+        if (id.startsWith("https://")) {
+            // An aerial: nothing to do with Immich being reachable.
+            Log.w(PhotoStore.TAG, "aerial video didn't play: " + why);
+            return;
+        }
         exec.execute(new Runnable() {
             @Override
             public void run() {

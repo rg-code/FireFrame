@@ -7,6 +7,8 @@
 #                                                      screenshots), or every photo (default)
 #   TV_HOST=... ./install.sh videos on|off             Immich videos in the screensaver too (photo, painting,
 #                                                      video in turn; muted, each to the end), or not (default)
+#   TV_HOST=... ./install.sh alternate MIN|off         the screensaver alternates MIN of Frame with MIN of Aerial
+#                                                      Views' videos (read from the installed Aerial Views app)
 #   TV_HOST=... ./install.sh sync                      fetch the photo list again and save some photos
 #   TV_HOST=... ./install.sh preview                   show the screensaver now
 #   TV_HOST=... ./install.sh fallback MODE             when Immich can't be shown: auto (default: the screensaver
@@ -119,6 +121,10 @@ import)
   tv rm -rf "$remote"
   tv am start -n "$PKG/.HomeActivity" >/dev/null
   ;;
+alternate)
+  connect
+  m="${2:?minutes, like 10, or off}"; [ "$m" = off ] && m=0
+  echo "$(broadcast --ei alternate "$(q "$m")" --ez route true)" ;;
 videos)
   connect; echo "$(broadcast --es videos "$(q "${2:?on or off}")" --ez sync true)" ;;
 people)
@@ -186,5 +192,5 @@ remove)
   echo "Screensaver restored to $orig and Frame removed. Uninstall Home on Fire too if you added it."
   ;;
 *)
-  sed -n '2,25p' "$0"; exit 1 ;;
+  sed -n '2,27p' "$0"; exit 1 ;;
 esac

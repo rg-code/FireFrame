@@ -25,6 +25,9 @@ import android.util.Log;
  *       [--es key DPAD_DOWN]               the key that moves focus onto the icons
  *       [--ez start true] [--ez sleep true] [--ez tick true]   try Art Mode on, off, or a schedule check
  *       [--ez play_videos true]            opens the Immich video player now (as the video icon does)
+ *       [--ez adb_setup true]              connects to the TV's own debugging port, so the TV asks once
+ *       [--ez art_refresh true]            Delete All in My Photos, then send the current set (minutes)
+ *       [--ez art_delivered true]          the current set is already in Art Mode (sent by hand)
  *       [--ez unadmin true]                gives up the device admin, so the app can be uninstalled
  *
  * Changing the folder or the mat removes the paintings and photos saved so far (only Canvas's own
@@ -107,6 +110,25 @@ public class ConfigReceiver extends BroadcastReceiver {
         if (intent.getBooleanExtra("start", false)) Schedule.wake(app, "asked over ADB");
         if (intent.getBooleanExtra("sleep", false)) Schedule.sleep(app, "asked over ADB");
         if (intent.getBooleanExtra("tick", false)) Schedule.tick(app);
+        if (intent.getBooleanExtra("art_delivered", false)) immich.markDelivered();
+        if (intent.getBooleanExtra("art_refresh", false)) {
+            new Thread("canvas-refresh") {
+                @Override
+                public void run() {
+                    ArtModeRefresh.run(app);
+                }
+            }.start();
+        }
+        final boolean adbSetup = intent.getBooleanExtra("adb_setup", false);
+        if (adbSetup) {
+            // Waiting for someone to accept the TV's prompt can take longer than a broadcast may.
+            new Thread("canvas-adb") {
+                @Override
+                public void run() {
+                    Log.i(Config.TAG, ArtModeRefresh.setup(app));
+                }
+            }.start();
+        }
         if (intent.getBooleanExtra("play_videos", false)) {
             // Allowed from the background because the overlay's accessibility service is on.
             app.startActivity(new Intent(app, VideoActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
@@ -123,6 +145,7 @@ public class ConfigReceiver extends BroadcastReceiver {
             @Override
             public void run() {
                 String message = prefix;
+                if (adbSetup) message += "On the TV, accept \"Allow USB debugging?\" for Canvas (tick Always allow). ";
                 // Stay well inside the 60 s a background broadcast may take; the job saves the rest.
                 if (immichSync && immich.configured()) {
                     int saved = immich.refresh(12, sync ? 20_000 : 30_000, true);

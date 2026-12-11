@@ -85,8 +85,9 @@ final class PhotoStore {
         final boolean art;
         final String title;
         final String artist;
-        final String videoId;  // an Immich video to stream, or null
+        final String videoId;  // a video to stream (an Immich id, or the URL of an aerial), or null
         final String date;     // a photo's or video's date, or ""
+        final boolean aerial;  // an Aerial Views video: videoId is its URL, streamed without the API key
 
         Shown(Bitmap bitmap, String title, String artist, String caption) {
             this(bitmap, caption, true, title, artist, null, "");
@@ -94,6 +95,11 @@ final class PhotoStore {
 
         private Shown(Bitmap bitmap, String caption, boolean art, String title, String artist, String videoId,
                 String date) {
+            this(bitmap, caption, art, title, artist, videoId, date, false);
+        }
+
+        private Shown(Bitmap bitmap, String caption, boolean art, String title, String artist, String videoId,
+                String date, boolean aerial) {
             this.bitmap = bitmap;
             this.caption = caption;
             this.art = art;
@@ -101,6 +107,11 @@ final class PhotoStore {
             this.artist = artist;
             this.videoId = videoId;
             this.date = date == null ? "" : date;
+            this.aerial = aerial;
+        }
+
+        static Shown aerial(String url, String name) {
+            return new Shown(null, name, false, "", "", url, "", true);
         }
 
         static Shown photo(Bitmap bitmap, String place, String date) {
@@ -344,16 +355,26 @@ final class PhotoStore {
         e.commit();
     }
 
+    /** For status: which failure holds the fallback, and when. */
+    synchronized String failureDetail() {
+        java.text.DateFormat t = java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT);
+        long failed = prefs.getLong("dream_failed", 0);
+        if (System.currentTimeMillis() - failed < FAILURE_HOLD_MS) {
+            return "gave up at " + t.format(new Date(failed)) + ": " + prefs.getString("dream_failed_why", "");
+        }
+        return "no failure recorded";
+    }
+
     /**
      * True if Frame's screensaver gave up, or died without stopping (a crash: it started but never
      * stopped and isn't running now), within the last hour.
      */
     boolean recentFailure(boolean runningNow) {
-        long now = System.currentTimeMillis();
-        if (now - prefs.getLong("dream_failed", 0) < FAILURE_HOLD_MS) return true;
-        long started = prefs.getLong("dream_started", 0);
-        long stopped = prefs.getLong("dream_stopped", 0);
-        return started > stopped && !runningNow && now - started < FAILURE_HOLD_MS;
+        // Only an explicit give-up counts. A start with no recorded stop used to count as a crash,
+        // but Fire OS force-stops Frame when the stick goes to sleep at the end of a screensaver
+        // (its sleep timer, or a screensaver ending after the idle timeout), often before the stop
+        // is recorded, and that held the fallback for an hour after perfectly normal screensavers.
+        return System.currentTimeMillis() - prefs.getLong("dream_failed", 0) < FAILURE_HOLD_MS;
     }
 
     /** Applies the non-null values. Changing the server, key or album drops the photo list. */

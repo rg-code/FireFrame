@@ -68,6 +68,38 @@ public class Overlay extends AccessibilityService {
     }
 
     private final Handler main = new Handler(Looper.getMainLooper());
+
+    // ArtModeRefresh presses keys through adb: let them all through to Art Mode meanwhile.
+    private static volatile boolean automating;
+    private long lastKeyAt = android.os.SystemClock.uptimeMillis();
+    private static final long REFRESH_CHECK_MS = 5 * 60_000L;
+    private static final long REFRESH_IDLE_MS = 10 * 60_000L;
+
+    static void setAutomating(boolean on) {
+        automating = on;
+    }
+
+    /**
+     * Every few minutes: if a new photo set is waiting to go into Art Mode, Art Mode's picture is
+     * on screen and nobody has pressed a key for a while, send it in (ArtModeRefresh).
+     */
+    private final Runnable refreshCheck = new Runnable() {
+        @Override
+        public void run() {
+            main.postDelayed(this, REFRESH_CHECK_MS);
+            if (!shown || automating || ArtModeRefresh.running()) return;
+            if (android.os.SystemClock.uptimeMillis() - lastKeyAt < REFRESH_IDLE_MS) return;
+            if (!Config.prefs(Overlay.this).getBoolean("adb_ok", false)) return;
+            if (!ImmichStore.get(Overlay.this).deliveryPending()) return;
+            final Context app = getApplicationContext();
+            new Thread("canvas-refresh") {
+                @Override
+                public void run() {
+                    ArtModeRefresh.run(app);
+                }
+            }.start();
+        }
+    };
     private WindowManager wm;
     private LinearLayout bar;
     private ImageView[] icons;
@@ -114,6 +146,7 @@ public class Overlay extends AccessibilityService {
         f.addAction(Intent.ACTION_SCREEN_OFF);
         registerReceiver(screen, f);
         Schedule.arm(this);
+        main.postDelayed(refreshCheck, REFRESH_CHECK_MS);
         update();
         Log.i(Config.TAG, "overlay service on; Art Mode is " + (Config.artPackage(this).length() > 0
                 ? Config.artPackage(this) : "not learned yet (./install.sh learn)"));
@@ -287,6 +320,8 @@ public class Overlay extends AccessibilityService {
 
     @Override
     protected boolean onKeyEvent(KeyEvent e) {
+        if (automating) return false;
+        lastKeyAt = android.os.SystemClock.uptimeMillis();
         if (!shown) return false;
         int code = e.getKeyCode();
         boolean down = e.getAction() == KeyEvent.ACTION_DOWN;

@@ -15,6 +15,7 @@ import java.io.IOException;
  *       [--es album ALBUM_UUID] [--es people on|off] [--es videos on|off] [--ei interval 20] [--ez sync true] [--ez clear true]
  *       [--es fallback auto|aerial|amazon|sleep|none|<component>] [--es offline saved|fallback]
  *       [--es previous <component>] [--ez route true] [--ez fresh true] [--es import /sdcard/DIR]
+ *       [--ei alternate 10|0]          Frame and Aerial Views take turns, N minutes each (0: off)
  *       [--es art on|off] [--es weather_lat 37.5 --es weather_lon -122.0] [--es weather_unit fahrenheit|celsius]
  *
  * An empty album ("--es album ''") means the whole library. People on uses only photos with faces. With sync, the photo list is fetched
@@ -31,6 +32,7 @@ public class ConfigReceiver extends BroadcastReceiver {
         if (intent.getBooleanExtra("clear", false)) store.clear();
         store.configure(intent.getStringExtra("url"), intent.getStringExtra("key"),
                 intent.getStringExtra("album"), intent.getIntExtra("interval", 0));
+        if (intent.hasExtra("alternate")) Alternator.setMinutes(context, intent.getIntExtra("alternate", 0));
         // Sent by ./install.sh right after installing: a new version gets a fresh try.
         if (intent.getBooleanExtra("fresh", false)) store.clearFailureHold();
         String people = intent.getStringExtra("people");
@@ -78,6 +80,8 @@ public class ConfigReceiver extends BroadcastReceiver {
                 }
                 // After the sync, so it counts what was just fetched.
                 message = message + store.describe();
+                String alt = Alternator.describe(app);
+                if (alt.length() > 0) message = message + " " + alt;
                 if (art.enabled() && (route || artMode != null)) {
                     // Whatever is left of the 60 s a background broadcast may take.
                     int saved = art.refresh(12, sync ? 15_000 : 35_000);

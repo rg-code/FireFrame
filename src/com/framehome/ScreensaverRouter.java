@@ -70,7 +70,7 @@ final class ScreensaverRouter {
         String why = null;
         boolean art = ArtStore.get(c).savedCount() >= ArtStore.MIN_SAVED;
         if (s.recentFailure(Slideshow.isRunning())) {
-            why = "Frame's screensaver failed in the last hour";
+            why = "Frame's screensaver failed in the last hour (" + s.failureDetail() + ")";
         } else if (art) {
             why = null; // paintings cover whatever Immich can't show
         } else if (!s.configured()) {
@@ -163,6 +163,10 @@ final class ScreensaverRouter {
         if (component.startsWith(AERIAL_PKG + "/")) return "Aerial Views";
         if (component.startsWith("com.amazon.ftv.screensaver/")) return "Amazon's screensaver";
         return component;
+    }
+
+    static boolean aerialInstalled(Context c) {
+        return installed(c, AERIAL_PKG);
     }
 
     private static boolean installed(Context c, String pkg) {
