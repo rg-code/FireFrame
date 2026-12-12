@@ -14,6 +14,8 @@
 #   TV_HOST=... ./install.sh immich count N          how many photos Canvas keeps (default 40, up to 500)
 #   TV_HOST=... ./install.sh immich rotate DAYS|daily  replace them all every DAYS, or four new a day (default)
 #   TV_HOST=... ./install.sh immich sync|off         fetch photos now; or forget the server and delete them
+#   TV_HOST=... ./install.sh home on|off             Art Mode as the landing screen (Home, power on, instead of
+#                                                    Google TV's home; Home twice reaches Google TV's). Default on
 #   TV_HOST=... ./install.sh videos                  open the Immich video player now (the third icon does too)
 #   TV_HOST=... ./install.sh adb                     let Canvas press Art Mode's keys itself (the TV asks once),
 #                                                    for the automatic refresh of each new photo set
@@ -197,6 +199,8 @@ immich)
       echo "$(broadcast --es immich_url "$(q "$2")" --es immich_key "$(q "$key")" --es immich_album "$(q "${4:-}")")"
       ;;
   esac ;;
+home)
+  connect; echo "$(broadcast --es art_home "$(q "${2:?on or off}")")" | head -1 ;;
 adb)
   connect
   echo "$(broadcast --ez adb_setup true)" | head -1
@@ -247,5 +251,5 @@ remove)
   echo "Canvas removed, with its paintings and Immich photos. Art Mode and the pictures already in it are as they were."
   ;;
 *)
-  sed -n '2,30p' "$0"; exit 1 ;;
+  sed -n '2,32p' "$0"; exit 1 ;;
 esac

@@ -79,6 +79,58 @@ public class Overlay extends AccessibilityService {
         automating = on;
     }
 
+    // ---------------------------------------------------------------- Art Mode as home
+    //
+    // The TV's landing screen is Art Mode: Home opens it, turning the TV on opens it, and Google
+    // TV's home screen gives way to it whenever it comes up (at boot, or leaving an app). Home
+    // twice quickly goes to Google TV's home instead and leaves it alone for ESCAPE_MS, for
+    // Settings and the other apps. ./install.sh home off turns it all off.
+
+    private static final long DOUBLE_HOME_MS = 700;
+    private static final long ESCAPE_MS = 10 * 60_000L;
+    private static final long REDIRECT_GAP_MS = 3000;
+    private long lastHomeAt, escapeUntil, lastRedirectAt;
+    private boolean homeDownTaken;
+    private String launcher;
+
+    static boolean artIsHome(Context c) {
+        return Config.prefs(c).getBoolean("art_home", true);
+    }
+
+    /** Google TV's home screen app (the default HOME activity), or "". */
+    private String launcher() {
+        if (launcher == null) {
+            android.content.pm.ResolveInfo r = getPackageManager().resolveActivity(
+                    new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME), PackageManager.MATCH_DEFAULT_ONLY);
+            String p = r == null || r.activityInfo == null ? "" : r.activityInfo.packageName;
+            launcher = "android".equals(p) || getPackageName().equals(p) ? "" : p;
+        }
+        return launcher;
+    }
+
+    private boolean escaping() {
+        return android.os.SystemClock.uptimeMillis() < escapeUntil;
+    }
+
+    private void toArtMode(String why) {
+        if (!artIsHome(this) || escaping() || automating || Config.artComponent(this) == null) return;
+        long now = android.os.SystemClock.uptimeMillis();
+        if (now - lastRedirectAt < REDIRECT_GAP_MS) return;
+        lastRedirectAt = now;
+        Log.i(Config.TAG, "Art Mode as home: " + why);
+        Schedule.startArt(this);
+    }
+
+    /** Google TV's home screen is on screen: open Art Mode over it (re-checked after a moment). */
+    private final Runnable homeCheck = new Runnable() {
+        @Override
+        public void run() {
+            String l = launcher();
+            PowerManager pm = (PowerManager) getSystemService(POWER_SERVICE);
+            if (l.length() > 0 && pm.isInteractive() && l.equals(topPackage())) toArtMode("Google TV home on screen");
+        }
+    };
+
     /**
      * Every few minutes: if a new photo set is waiting to go into Art Mode, Art Mode's picture is
      * on screen and nobody has pressed a key for a while, send it in (ArtModeRefresh).
@@ -128,7 +180,19 @@ public class Overlay extends AccessibilityService {
         @Override
         public void onReceive(Context c, Intent intent) {
             update();
-            Schedule.screenChanged(c, Intent.ACTION_SCREEN_ON.equals(intent.getAction()));
+            boolean on = Intent.ACTION_SCREEN_ON.equals(intent.getAction());
+            Schedule.screenChanged(c, on);
+            if (!on) {
+                escapeUntil = 0; // the TV's next start lands in Art Mode again
+            } else {
+                main.postDelayed(new Runnable() {
+                    @Override
+                    public void run() {
+                        String art = Config.artPackage(Overlay.this);
+                        if (art.length() > 0 && !art.equals(topPackage())) toArtMode("TV turned on");
+                    }
+                }, 1500);
+            }
         }
     };
 
@@ -194,6 +258,10 @@ public class Overlay extends AccessibilityService {
                 String art = Config.artPackage(Overlay.this);
                 String top = topPackage();
                 artOn = pm.isInteractive() && art.length() > 0 && art.equals(top);
+                if (pm.isInteractive() && top != null && top.equals(launcher())) {
+                    main.removeCallbacks(homeCheck);
+                    main.postDelayed(homeCheck, 400);
+                }
                 boolean menu = artOn && browsing();
                 show(artOn && !menu);
                 main.removeCallbacks(recheck);
@@ -322,6 +390,31 @@ public class Overlay extends AccessibilityService {
     protected boolean onKeyEvent(KeyEvent e) {
         if (automating) return false;
         lastKeyAt = android.os.SystemClock.uptimeMillis();
+        if (e.getKeyCode() == KeyEvent.KEYCODE_HOME && artIsHome(this) && Config.artComponent(this) != null) {
+            if (e.getAction() == KeyEvent.ACTION_DOWN && e.getRepeatCount() == 0) {
+                long now = android.os.SystemClock.uptimeMillis();
+                if (now - lastHomeAt < DOUBLE_HOME_MS) {
+                    // Home twice: Google TV's home, left alone for a while.
+                    lastHomeAt = 0;
+                    escapeUntil = now + ESCAPE_MS;
+                    homeDownTaken = false;
+                    Log.i(Config.TAG, "Art Mode as home: Home twice, Google TV home for " + ESCAPE_MS / 60_000 + " min");
+                    return false;
+                }
+                lastHomeAt = now;
+                homeDownTaken = true;
+                main.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        escapeUntil = 0;
+                        lastRedirectAt = 0;
+                        toArtMode("Home pressed");
+                    }
+                });
+                return true;
+            }
+            return homeDownTaken; // the matching up (and repeats) go where the down went
+        }
         if (!shown) return false;
         int code = e.getKeyCode();
         boolean down = e.getAction() == KeyEvent.ACTION_DOWN;
@@ -430,6 +523,7 @@ public class Overlay extends AccessibilityService {
     static String describe(Context c) {
         Overlay o = instance;
         if (o == null) return "Overlay service: off (./install.sh turns it on).";
-        return "Overlay service: on, " + (o.shown ? "icons showing over Art Mode." : "on screen now: " + o.topPackage() + ".");
+        return "Overlay service: on, " + (o.shown ? "icons showing over Art Mode." : "on screen now: " + o.topPackage() + ".")
+                + (artIsHome(c) ? " Art Mode is the home screen (Home twice: Google TV's)." : "");
     }
 }

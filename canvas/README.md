@@ -142,6 +142,15 @@ other HTTPS address works too. The API key is kept in Canvas's private settings 
 The saved photos themselves sit in shared storage (`/sdcard/Pictures/Canvas Art`), where other apps
 on the TV with storage access can read them, as they can the paintings.
 
+## Art Mode as the home screen
+
+Canvas makes Art Mode the TV's landing screen: the remote's **Home** opens Art Mode, turning the TV
+on opens Art Mode, and Google TV's home screen gives way to Art Mode whenever it comes up (at boot,
+or when you leave an app). To reach Google TV's home (Settings, other apps), press **Home twice**
+quickly: Canvas then leaves it alone for 10 minutes, or until the TV is turned off.
+`./install.sh home off` turns this off; `home on` back on. It works through the same accessibility
+service as the icons, so Google TV's own launcher stays installed and the default.
+
 ## Videos
 
 Art Mode's photo collection takes only pictures (its add-from-phone page accepts images, and its

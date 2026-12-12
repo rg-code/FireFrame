@@ -24,6 +24,7 @@ import android.util.Log;
  *       [--es schedule 18:00-20:00|off]
  *       [--es key DPAD_DOWN]               the key that moves focus onto the icons
  *       [--ez start true] [--ez sleep true] [--ez tick true]   try Art Mode on, off, or a schedule check
+ *       [--es art_home on|off]             Art Mode as the landing screen: Home, power on, Google TV home
  *       [--ez play_videos true]            opens the Immich video player now (as the video icon does)
  *       [--ez adb_setup true]              connects to the TV's own debugging port, so the TV asks once
  *       [--ez art_refresh true]            Delete All in My Photos, then send the current set (minutes)
@@ -111,6 +112,8 @@ public class ConfigReceiver extends BroadcastReceiver {
         if (intent.getBooleanExtra("sleep", false)) Schedule.sleep(app, "asked over ADB");
         if (intent.getBooleanExtra("tick", false)) Schedule.tick(app);
         if (intent.getBooleanExtra("art_delivered", false)) immich.markDelivered();
+        String artHome = intent.getStringExtra("art_home");
+        if (artHome != null) Config.prefs(app).edit().putBoolean("art_home", !"off".equals(artHome.trim())).commit();
         if (intent.getBooleanExtra("art_refresh", false)) {
             new Thread("canvas-refresh") {
                 @Override
